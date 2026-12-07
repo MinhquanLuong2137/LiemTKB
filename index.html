@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LiemTKB — Xếp Thời Khóa Biểu Đại Học Tối Giản</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <!-- Thư viện đọc Excel (.xlsx, .xls, .csv) chạy hoàn toàn trên trình duyệt -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">L</span>
+        <div>
+          <h1 class="brand-title">LiemTKB</h1>
+          <p class="brand-sub">Công cụ xếp lịch học thông minh · Tuần chẵn/lẻ · Phân hóa phương án</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="btnOpenStats" class="btn btn-outline" disabled>Thống kê lớp mở</button>
+        <button type="button" id="btnClearStorage" class="btn btn-ghost" title="Xóa dữ liệu Excel đã lưu trong trình duyệt">Xóa bộ nhớ</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-layout">
+    <!-- CỘT TRÁI: NHẬP LIỆU & BỘ LỌC -->
+    <aside class="sidebar">
+      <!-- BƯỚC 1: TẢI FILE EXCEL -->
+      <section class="card">
+        <div class="card-header">
+          <span class="step-badge">01</span>
+          <h2>Dữ liệu Thời khóa biểu (.xlsx)</h2>
+        </div>
+
+        <label for="excelInput" id="dropZone" class="dropzone">
+          <input type="file" id="excelInput" accept=".xlsx,.xls,.csv" hidden />
+          <div class="dropzone-title">Chọn hoặc kéo thả file Excel TKB</div>
+          <div class="dropzone-hint">Tự động nhận diện cột HUST / Đại học & lưu an toàn trên trình duyệt</div>
+        </label>
+
+        <div id="fileStatus" class="status-box hidden">
+          <div class="status-row">
+            <strong id="fileNameLabel">Chưa có file</strong>
+            <span id="rowCountBadge" class="tag tag-red">0 lớp</span>
+          </div>
+          <p id="parseSummaryText" class="muted-text"></p>
+          <details class="details-box">
+            <summary>Chi tiết cột đã nhận diện</summary>
+            <div id="columnMapDetails" class="mono-small"></div>
+          </details>
+        </div>
+      </section>
+
+      <!-- BƯỚC 2: NHẬP & CHỌN HỌC PHẦN -->
+      <section class="card">
+        <div class="card-header">
+          <span class="step-badge">02</span>
+          <h2>Học phần dự định đăng ký</h2>
+        </div>
+
+        <label class="field-label" for="courseCodesInput">
+          Nhập danh sách mã học phần (cách nhau bởi dấu cách, dấu phẩy hoặc xuống dòng):
+        </label>
+        <div class="input-group">
+          <textarea
+            id="courseCodesInput"
+            rows="2"
+            placeholder="Ví dụ: IT3011 IT3080 MI1114 SSH1131"
+          ></textarea>
+          <button type="button" id="btnAddCourses" class="btn btn-primary btn-full">
+            Thêm danh sách học phần
+          </button>
+        </div>
+
+        <div id="courseLookupAlert" class="alert alert-warn hidden"></div>
+
+        <div class="course-toolbar">
+          <span>Đã chọn: <strong id="selectedCredits">0</strong> tín chỉ (<span id="selectedCourseCount">0</span> HP)</span>
+          <label class="checkbox-inline" title="Tự động ghép lớp Thí nghiệm (TN) đi kèm nếu có mở trong file Excel">
+            <input type="checkbox" id="chkIncludeTN" checked />
+            <span>Ghép lớp TN</span>
+          </label>
+        </div>
+
+        <div id="courseList" class="course-list">
+          <div class="empty-inline">Chưa có học phần nào. Hãy tải file Excel và nhập mã học phần.</div>
+        </div>
+      </section>
+
+      <!-- BƯỚC 3: BỘ LỌC & RÀNG BUỘC -->
+      <section class="card">
+        <div class="card-header">
+          <span class="step-badge">03</span>
+          <h2>Bộ lọc & Tùy chọn xếp lịch</h2>
+        </div>
+
+        <!-- Ma trận buổi được nghỉ -->
+        <div class="filter-block">
+          <div class="filter-title">
+            <span>Buổi bắt buộc được nghỉ</span>
+            <button type="button" id="btnResetSessionMatrix" class="link-btn">Bỏ chọn</button>
+          </div>
+          <table class="matrix-table" aria-label="Ma trận buổi nghỉ">
+            <thead>
+              <tr>
+                <th>Buổi</th>
+                <th>T2</th>
+                <th>T3</th>
+                <th>T4</th>
+                <th>T5</th>
+                <th>T6</th>
+                <th>T7</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="row-head">Sáng</td>
+                <td><input type="checkbox" data-free-session="2-S" /></td>
+                <td><input type="checkbox" data-free-session="3-S" /></td>
+                <td><input type="checkbox" data-free-session="4-S" /></td>
+                <td><input type="checkbox" data-free-session="5-S" /></td>
+                <td><input type="checkbox" data-free-session="6-S" /></td>
+                <td><input type="checkbox" data-free-session="7-S" /></td>
+              </tr>
+              <tr>
+                <td class="row-head">Chiều</td>
+                <td><input type="checkbox" data-free-session="2-C" /></td>
+                <td><input type="checkbox" data-free-session="3-C" /></td>
+                <td><input type="checkbox" data-free-session="4-C" /></td>
+                <td><input type="checkbox" data-free-session="5-C" /></td>
+                <td><input type="checkbox" data-free-session="6-C" /></td>
+                <td><input type="checkbox" data-free-session="7-C" /></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Các bộ lọc mở rộng từ FILTER_REGISTRY -->
+        <div id="dynamicFiltersContainer" class="dynamic-filters"></div>
+
+        <!-- Quy tắc cứng đang kích hoạt -->
+        <div class="rules-summary">
+          <div>• Cách nhau tối thiểu <strong>10 phút</strong> nếu khác phòng (cùng phòng cho phép 0 phút).</div>
+          <div>• Nghỉ trưa <strong>11:00 – 12:30</strong>: không học sát trưa nếu có ca 12:30 và ngược lại.</div>
+          <div>• Cho phép trùng giờ nếu khác tuần (<strong>tuần chẵn / tuần lẻ</strong> không giao nhau).</div>
+        </div>
+
+        <button type="button" id="btnGenerate" class="btn btn-primary btn-lg btn-full">
+          Xếp tất cả thời khóa biểu khả thi
+        </button>
+      </section>
+    </aside>
+
+    <!-- CỘT PHẢI: KẾT QUẢ & LƯỚI THỜI KHÓA BIỂU -->
+    <section class="workspace">
+      <!-- Thanh điều khiển kết quả (luôn ở trên cùng để chuyển phương án nhanh) -->
+      <div class="card result-bar">
+        <div class="result-stats">
+          <div>
+            <span class="result-label">Phương án tìm thấy:</span>
+            <strong id="totalResultsCount" class="result-number">0</strong>
+            <span id="distinctSummaryText" class="muted-text-inline"></span>
+          </div>
+          <div class="pager">
+            <button type="button" id="btnPrevSchedule" class="btn btn-outline btn-sm" disabled title="Phím mũi tên trái (←)">← Trước</button>
+            <span id="currentScheduleIndex" class="mono-badge">0 / 0</span>
+            <button type="button" id="btnNextSchedule" class="btn btn-outline btn-sm" disabled title="Phím mũi tên phải (→)">Sau →</button>
+          </div>
+        </div>
+
+        <div class="result-controls">
+          <select id="resultModeSelect" class="select-input" aria-label="Chế độ lọc trùng & số lượng phương án">
+            <option value="TOP500_DIVERSE">Chế độ: Top 500 phân hóa</option>
+            <option value="ALL_UNIQUE_TIME">Chế độ: Tất cả khung giờ khác nhau</option>
+            <option value="ALL_RAW">Chế độ: Xem hết tất cả phương án</option>
+          </select>
+
+          <select id="sortSelect" class="select-input" aria-label="Sắp xếp kết quả">
+            <option value="warnings">Ưu tiên: Ít lưu ý nhất</option>
+            <option value="daysOff">Ưu tiên: Nhiều ngày nghỉ nhất</option>
+            <option value="compact">Ưu tiên: Các lớp gần nhau nhất</option>
+          </select>
+
+          <select id="weekViewSelect" class="select-input" aria-label="Chế độ xem tuần">
+            <option value="ALL">Hiển thị: Tất cả tuần</option>
+            <option value="EVEN">Chỉ xem Tuần Chẵn</option>
+            <option value="ODD">Chỉ xem Tuần Lẻ</option>
+          </select>
+
+          <button type="button" id="btnCopyCodes" class="btn btn-outline btn-sm" disabled>Copy mã lớp</button>
+          <button type="button" id="btnSaveFavorite" class="btn btn-outline btn-sm" disabled>Lưu phương án</button>
+        </div>
+      </div>
+
+      <!-- Lưới thời khóa biểu trực quan -->
+      <div class="card timetable-card">
+        <div id="timetableEmpty" class="empty-state">
+          <h3>Sẵn sàng xếp thời khóa biểu</h3>
+          <p>Tải file Excel thời khóa biểu của trường ở cột bên trái, nhập danh sách mã học phần và bấm <strong>Xếp tất cả thời khóa biểu khả thi</strong>.</p>
+        </div>
+
+        <div id="timetableWrapper" class="timetable-wrapper hidden">
+          <div id="timetableGrid" class="timetable-grid"></div>
+        </div>
+      </div>
+
+      <!-- Bảng chi tiết danh sách mã lớp của phương án đang xem -->
+      <div id="selectedClassesCard" class="card hidden">
+        <div class="card-header space-between">
+          <div>
+            <h2>Danh sách mã lớp trong phương án này</h2>
+            <div id="sameTimeVariantHint" class="muted-text"></div>
+          </div>
+          <span id="scheduleMetricsText" class="muted-text"></span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Mã lớp</th>
+                <th>Mã lớp kèm</th>
+                <th>Mã HP</th>
+                <th>Tên học phần</th>
+                <th>Loại</th>
+                <th>Lịch học & Phòng</th>
+                <th>Tuần</th>
+                <th>Sĩ số</th>
+                <th>Hệ / Ghi chú</th>
+              </tr>
+            </thead>
+            <tbody id="selectedClassesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Các phương án đã lưu để đối chiếu -->
+      <div id="favoritesCard" class="card hidden">
+        <div class="card-header space-between">
+          <h2>Phương án đã lưu so sánh</h2>
+          <button type="button" id="btnClearFavorites" class="link-btn">Xóa tất cả</button>
+        </div>
+        <div id="favoritesList" class="favorites-list"></div>
+      </div>
+
+      <!-- Khối ghi chú & lưu ý phương án (đặt cuối trang để không cản trở chuyển TKB) -->
+      <div id="warningsPanel" class="card warnings-card hidden">
+        <div class="warnings-header">
+          <strong>Ghi chú & Lưu ý phương án hiện tại</strong>
+          <span id="warningCountBadge" class="tag tag-amber">0 lưu ý</span>
+        </div>
+        <ul id="warningsList" class="warnings-list"></ul>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL THỐNG KÊ LỚP MỞ -->
+  <dialog id="statsModal" class="modal">
+    <div class="modal-header">
+      <h3>Thống kê lớp mở theo học phần</h3>
+      <button type="button" id="btnCloseStats" class="btn btn-outline btn-sm">Đóng</button>
+    </div>
+    <div class="modal-body">
+      <input type="text" id="statsSearchInput" class="text-input" placeholder="Tìm theo mã học phần hoặc tên môn..." />
+      <div class="table-scroll modal-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Mã HP</th>
+              <th>Tên học phần</th>
+              <th>TC</th>
+              <th>Thí nghiệm</th>
+              <th>Số lớp mở</th>
+              <th>Tổng ĐK / Max</th>
+            </tr>
+          </thead>
+          <tbody id="statsTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- MODAL LỌC CHI TIẾT MÃ LỚP CỦA TỪNG HỌC PHẦN -->
+  <dialog id="classFilterModal" class="modal">
+    <div class="modal-header">
+      <h3 id="classFilterModalTitle">Tùy chỉnh lớp cho học phần</h3>
+      <button type="button" id="btnCloseClassFilter" class="btn btn-outline btn-sm">Xong</button>
+    </div>
+    <div class="modal-body">
+      <p class="muted-text">Chọn <strong>Ghim</strong> để chỉ dùng duy nhất lớp đó, hoặc <strong>Loại</strong> để bỏ qua lớp không mong muốn.</p>
+      <div class="table-scroll modal-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Trạng thái</th>
+              <th>Mã lớp</th>
+              <th>Loại</th>
+              <th>Lịch học & Phòng</th>
+              <th>Tuần</th>
+              <th>Sĩ số</th>
+              <th>Ghi chú</th>
+            </tr>
+          </thead>
+          <tbody id="classFilterModalBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
