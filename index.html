@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LiemTKB — Xếp Thời Khóa Biểu Đại Học Tối Giản</title>
+  <title>LiemTKB — Xếp Thời Khóa Biểu HUST</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -18,7 +18,7 @@
         <span class="brand-mark">|=|</span>
         <div>
           <h1 class="brand-title">LiemTKB</h1>
-          <p class="brand-sub">Công cụ xếp lịch học thông minh · Tuần chẵn/lẻ · Phân hóa phương án</p>
+          <p class="brand-sub">Công cụ xếp lịch học thông minh</p>
         </div>
       </div>
       <div class="topbar-actions">
@@ -285,19 +285,25 @@
     </div>
   </dialog>
 
-  <!-- MODAL LỌC CHI TIẾT MÃ LỚP CỦA TỪNG HỌC PHẦN -->
+  <!-- MODAL CHỌN / BỎ CHỌN MÃ LỚP CỦA TỪNG HỌC PHẦN -->
   <dialog id="classFilterModal" class="modal">
     <div class="modal-header">
-      <h3 id="classFilterModalTitle">Tùy chỉnh lớp cho học phần</h3>
-      <button type="button" id="btnCloseClassFilter" class="btn btn-outline btn-sm">Xong</button>
+      <h3 id="classFilterModalTitle">Chọn lớp cho học phần</h3>
+      <button type="button" id="btnCloseClassFilter" class="btn btn-primary btn-sm">Xong</button>
     </div>
     <div class="modal-body">
-      <p class="muted-text">Chọn <strong>Ghim</strong> để chỉ dùng duy nhất lớp đó, hoặc <strong>Loại</strong> để bỏ qua lớp không mong muốn.</p>
+      <div class="modal-toolbar">
+        <span id="classFilterSummaryText" class="muted-text">Đang chọn: 0 / 0 lớp</span>
+        <div class="modal-toolbar-actions">
+          <button type="button" id="btnSelectAllClasses" class="btn btn-outline btn-sm">Chọn tất cả các lớp</button>
+          <button type="button" id="btnDeselectAllClasses" class="btn btn-outline btn-sm">Loại bỏ tất cả các lớp</button>
+        </div>
+      </div>
       <div class="table-scroll modal-table-wrap">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Trạng thái</th>
+              <th style="width: 56px; text-align: center;">Chọn</th>
               <th>Mã lớp</th>
               <th>Loại</th>
               <th>Lịch học & Phòng</th>

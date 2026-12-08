@@ -419,6 +419,11 @@ textarea:focus,
   margin-top: 2px;
 }
 
+.course-meta.warn-text {
+  color: var(--red-primary);
+  font-weight: 600;
+}
+
 .lab-badge {
   display: inline-block;
   font-size: 10px;
@@ -493,6 +498,7 @@ textarea:focus,
 }
 
 .filter-row input[type="number"],
+.filter-row input[type="text"],
 .filter-row select {
   width: 140px;
   padding: 5px 8px;
@@ -500,6 +506,15 @@ textarea:focus,
   border-radius: var(--radius);
   background-color: var(--bg-ivory);
   font-size: 12px;
+  color: var(--ink-main);
+}
+
+.filter-row input[type="text"]:focus,
+.filter-row input[type="number"]:focus,
+.filter-row select:focus {
+  outline: none;
+  border-color: var(--red-primary);
+  background-color: var(--bg-surface);
 }
 
 .rules-summary {
@@ -783,6 +798,26 @@ textarea:focus,
   font-weight: 600;
 }
 
+.class-select-row {
+  cursor: pointer;
+}
+
+.class-select-row:hover {
+  background-color: var(--red-tint);
+}
+
+.class-select-row.row-excluded {
+  opacity: 0.5;
+  background-color: var(--bg-ivory);
+}
+
+.class-select-row input[type="checkbox"] {
+  accent-color: var(--red-primary);
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
 .favorites-list {
   display: flex;
   flex-wrap: wrap;
@@ -839,6 +874,20 @@ textarea:focus,
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.modal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.modal-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .modal-table-wrap {

@@ -4,9 +4,8 @@
  * - Đọc trực tiếp file Excel .xlsx/.xls/.csv & lưu bền vững bằng IndexedDB
  * - Ghép cặp tự động LT + BT + TN theo Mã_lớp_kèm
  * - Nhận diện học phần cần Thí nghiệm (cột Cần_TN, Khối_lượng LT-BT-TN-TH, hoặc lớp TN)
- * - Xếp lịch cho phép trùng giờ nếu tuần học rời nhau (Tuần chẵn / Tuần lẻ)
- * - Ràng buộc cứng: cách >= 10 phút nếu khác phòng (0 phút nếu cùng phòng), nghỉ trưa 11:00 - 12:30
- * - Chế độ xem linh hoạt: Top 500 phân hóa đa dạng / Tất cả khung giờ khác nhau / Xem hết tất cả phương án
+ * - Lọc loại bỏ lớp theo khóa Kxx (VD: 71 hoặc 70, 71), khoảng cách lớp trong ngày, hệ đào tạo...
+ * - Chọn / Bỏ chọn nhanh từng lớp hoặc Chọn tất cả / Loại bỏ tất cả chỉ bằng 1 chạm
  */
 
 const STORAGE_KEYS = {
@@ -60,6 +59,18 @@ const HUST_PERIOD_END = {
 // 1. REGISTRY BỘ LỌC MỞ RỘNG (Dễ dàng thêm tiêu chí lọc mới tại đây)
 // ============================================================================
 const FILTER_REGISTRY = [
+  {
+    id: "excludeCohorts",
+    label: "Loại bỏ lớp khóa Kxx (VD: 71)",
+    type: "text",
+    placeholder: "VD: 71 hoặc 70, 71",
+    defaultValue: "",
+    classFilter: (cls, val) => {
+      const cohorts = parseCohortNumbers(val);
+      if (cohorts.length === 0) return true;
+      return !matchesAnyCohort(cls, cohorts);
+    }
+  },
   {
     id: "maxClassGap",
     label: "Khoảng cách các lớp trong ngày",
@@ -191,8 +202,8 @@ const FILTER_REGISTRY = [
 const state = {
   allClasses: [],           // Danh sách lớp đã chuẩn hóa từ Excel
   courseCatalog: new Map(), // Map<courseCode, { code, name, credits, requiresLab, classes }>
-  selectedCourses: [],      // [{ code, enabled, pinnedIds: Set, excludedIds: Set }]
-  allMatchedSchedules: [],  // Toàn bộ phương án hợp lệ tìm được (tối đa 50.000)
+  selectedCourses: [],      // [{ code, enabled, excludedIds: Set }]
+  allMatchedSchedules: [],  // Toàn bộ phương án hợp lệ tìm được
   uniqueTimeCount: 0,       // Số khung giờ thực sự khác nhau
   displayedSchedules: [],   // Danh sách đang duyệt theo chế độ hiển thị
   isSearchCapped: false,
@@ -259,7 +270,7 @@ async function clearAllStoredData() {
 }
 
 // ============================================================================
-// 3. TIỆN ÍCH CHUẨN HÓA DỮ LIỆU EXCEL & THỜI GIAN
+// 3. TIỆN ÍCH CHUẨN HÓA DỮ LIỆU EXCEL & NHẬN DIỆN KHÓA Kxx
 // ============================================================================
 function normalizeHeader(str) {
   return String(str || "")
@@ -269,6 +280,35 @@ function normalizeHeader(str) {
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/đ/g, "d")
     .replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Tách danh sách số khóa từ input người dùng (VD: "71", "K71", "70, 71" -> ["70", "71"])
+ */
+function parseCohortNumbers(rawVal) {
+  const txt = String(rawVal || "").trim().toUpperCase();
+  if (!txt) return [];
+  const tokens = txt.split(/[\s,;]+/).filter(Boolean);
+  const nums = new Set();
+  for (const tok of tokens) {
+    const m = tok.match(/^K?(\d{2})$/);
+    if (m) nums.add(m[1]);
+  }
+  return Array.from(nums);
+}
+
+/**
+ * Kiểm tra lớp có thuộc một trong các khóa Kxx cần loại bỏ không
+ * (VD: "Khoa học máy tính-K70S", "Khối kiến thức LLCT-K69C", "K71"...)
+ */
+function matchesAnyCohort(cls, cohortNumbers) {
+  const combined = `${cls.program || ""} ${cls.note || ""}`.toUpperCase();
+  if (!combined.trim()) return false;
+  for (const xx of cohortNumbers) {
+    const regex = new RegExp(`(?:^|[^A-Z0-9])K${xx}(?![0-9])`, "i");
+    if (regex.test(combined)) return true;
+  }
+  return false;
 }
 
 function parseTimeRange(rawTime, startPeriod, endPeriod) {
@@ -625,16 +665,6 @@ function buildCourseBundles(courseEntry, includeTN, filterValues) {
     bundles = withTN;
   }
 
-  if (courseEntry.pinnedIds.size > 0) {
-    bundles = bundles.filter((b) => {
-      const ids = new Set(b.map((c) => c.classId));
-      for (const pinId of courseEntry.pinnedIds) {
-        if (!ids.has(pinId)) return false;
-      }
-      return true;
-    });
-  }
-
   return bundles.filter((b) => isClassListCompatible(b));
 }
 
@@ -704,11 +734,6 @@ function isBundleCompatibleWithCurrent(bundle, currentClasses) {
 // ============================================================================
 // 6. CHỮ KÝ KHUNG GIỜ, PHÂN HÓA CẤU TRÚC TKB & LƯU Ý PHƯƠNG ÁN
 // ============================================================================
-/**
- * Tạo chữ ký khung giờ chuẩn hóa của phương án.
- * Hai phương án trùng timeSignature nghĩa là lịch học trên lưới (Thứ, Giờ, Tuần) y hệt nhau,
- * chỉ khác mã lớp hoặc phòng học.
- */
 function computeTimeSignature(classes) {
   const tokens = [];
   for (const cls of classes) {
@@ -722,10 +747,6 @@ function computeTimeSignature(classes) {
   return tokens.join("|");
 }
 
-/**
- * Tạo nhãn cấu trúc hình dáng tuần học (layoutBucket) để phân hóa Top 500:
- * Gồm bitmask các buổi Sáng/Chiều T2..T7 + khung giờ bắt đầu/kết thúc (làm tròn theo giờ) từng ngày.
- */
 function computeLayoutBucket(sessions) {
   const halfMask = [];
   for (let d = 2; d <= 7; d++) {
@@ -772,7 +793,6 @@ function evaluateSchedule(classes) {
     if (!busyHalfSessions.has(`${d}-C`)) afternoonSessionsOff++;
   }
 
-  // Tính khoảng trống giữa các ca trong cùng ngày theo từng tuần học thực tế
   let maxSingleGapMinutes = 0;
   let totalWeeklyIdleMinutes = 0;
 
@@ -937,7 +957,6 @@ function compareSchedules(a, b, mode) {
       a.metrics.idleGapMinutes - b.metrics.idleGapMinutes
     );
   }
-  // mode === "compact"
   return (
     a.metrics.maxSingleGapMinutes - b.metrics.maxSingleGapMinutes ||
     a.metrics.idleGapMinutes - b.metrics.idleGapMinutes ||
@@ -946,10 +965,6 @@ function compareSchedules(a, b, mode) {
   );
 }
 
-/**
- * Áp dụng chế độ xem (Top 500 phân hóa / Tất cả khung giờ khác nhau / Xem hết tất cả)
- * ngay lập tức trên tập kết quả đã tìm được.
- */
 function applyResultViewMode() {
   const sortMode = document.getElementById("sortSelect").value;
   const viewMode = document.getElementById("resultModeSelect").value;
@@ -958,7 +973,6 @@ function applyResultViewMode() {
     compareSchedules(a, b, sortMode)
   );
 
-  // 1. Gom nhóm các phương án trùng khung giờ (timeSignature)
   const uniqueByTimeMap = new Map();
   for (const sched of sortedAll) {
     const existing = uniqueByTimeMap.get(sched.timeSignature);
@@ -978,7 +992,6 @@ function applyResultViewMode() {
   } else if (viewMode === "ALL_UNIQUE_TIME") {
     state.displayedSchedules = uniqueTimeSchedules;
   } else {
-    // TOP500_DIVERSE: Phân hóa đa dạng theo cấu trúc tuần học (Round-Robin trên layoutBucket)
     const bucketsMap = new Map();
     for (const sched of uniqueTimeSchedules) {
       if (!bucketsMap.has(sched.layoutBucket)) {
@@ -1067,7 +1080,6 @@ function generateAllSchedules() {
   function backtrack(idx, chosenClasses) {
     if (aborted) return;
 
-    // Cắt tỉa sớm (Branch-and-Bound)
     if (minDaysOff > 0 || minMorningOff > 0 || minAfternoonOff > 0) {
       const busyD = new Set();
       const busyS = new Set();
@@ -1158,6 +1170,12 @@ function renderDynamicFilters() {
       input.style.width = "16px";
       input.style.height = "16px";
       input.style.cursor = "pointer";
+    } else if (f.type === "text") {
+      input = document.createElement("input");
+      input.type = "text";
+      input.id = `filter_${f.id}`;
+      input.placeholder = f.placeholder || "";
+      input.value = f.defaultValue || "";
     } else {
       input = document.createElement("input");
       input.type = "number";
@@ -1247,21 +1265,24 @@ function renderCourseList() {
     card.className = `course-item ${entry.enabled ? "" : "unchecked"}`;
 
     const labTag = info.requiresLab ? `<span class="lab-badge">Cần TN</span>` : "";
-    const pinInfo =
-      entry.pinnedIds.size > 0 || entry.excludedIds.size > 0
-        ? ` · Ghim: ${entry.pinnedIds.size}, Loại: ${entry.excludedIds.size}`
-        : "";
+    const totalCls = info.classes.length;
+    const selectedCls = info.classes.filter((c) => !entry.excludedIds.has(c.classId)).length;
+    const isZeroSelected = selectedCls === 0;
+    const classStatusStr =
+      selectedCls < totalCls
+        ? ` · Đã chọn ${selectedCls}/${totalCls} lớp`
+        : ` · ${totalCls} lớp mở`;
 
     card.innerHTML = `
       <div class="course-item-main">
         <input type="checkbox" ${entry.enabled ? "checked" : ""} data-toggle-course="${entry.code}" />
         <div>
           <div><span class="course-code">${info.code}</span> <span class="course-name">${info.name}</span>${labTag}</div>
-          <div class="course-meta">${info.credits} TC · ${info.classes.length} lớp mở${pinInfo}</div>
+          <div class="course-meta ${isZeroSelected ? "warn-text" : ""}">${info.credits} TC${classStatusStr}</div>
         </div>
       </div>
       <div class="course-actions">
-        <button type="button" class="btn btn-outline btn-sm" data-filter-course="${entry.code}">Lọc lớp</button>
+        <button type="button" class="btn btn-outline btn-sm" data-filter-course="${entry.code}">Chọn lớp</button>
         <button type="button" class="btn btn-ghost btn-sm" data-remove-course="${entry.code}">×</button>
       </div>
     `;
@@ -1468,7 +1489,6 @@ function persistSelectedCourses() {
   const serializable = state.selectedCourses.map((c) => ({
     code: c.code,
     enabled: c.enabled,
-    pinnedIds: Array.from(c.pinnedIds),
     excludedIds: Array.from(c.excludedIds)
   }));
   localStorage.setItem(STORAGE_KEYS.SELECTED_COURSES, JSON.stringify(serializable));
@@ -1487,7 +1507,6 @@ async function restoreStoredState() {
       state.selectedCourses = parsed.map((c) => ({
         code: c.code,
         enabled: c.enabled,
-        pinnedIds: new Set(c.pinnedIds || []),
         excludedIds: new Set(c.excludedIds || [])
       }));
       renderCourseList();
@@ -1544,7 +1563,6 @@ function addCoursesFromInput() {
       state.selectedCourses.push({
         code,
         enabled: true,
-        pinnedIds: new Set(),
         excludedIds: new Set()
       });
     }
@@ -1777,48 +1795,69 @@ function openClassFilterModal(courseCode) {
   if (!info || !entry) return;
 
   document.getElementById("classFilterModalTitle").textContent =
-    `Lọc mã lớp: ${info.code} – ${info.name}${info.requiresLab ? " (Học phần cần thí nghiệm)" : ""}`;
+    `Chọn lớp: ${info.code} – ${info.name}${info.requiresLab ? " (Học phần cần thí nghiệm)" : ""}`;
 
   const tbody = document.getElementById("classFilterModalBody");
-  tbody.innerHTML = info.classes
-    .map((cls) => {
-      const mode = entry.pinnedIds.has(cls.classId)
-        ? "PIN"
-        : entry.excludedIds.has(cls.classId)
-        ? "EXCLUDE"
-        : "NORMAL";
-      const schedStr = cls.sessions
-        .map((s) => `T${s.day} (${formatMinutes(s.start)}–${formatMinutes(s.end)}) ${s.room}`)
-        .join(", ");
-      const weeksStr = cls.sessions.map((s) => s.weeksRaw).join("; ");
+  const summaryEl = document.getElementById("classFilterSummaryText");
 
-      return `
-        <tr>
-          <td>
-            <select data-class-mode="${cls.classId}">
-              <option value="NORMAL" ${mode === "NORMAL" ? "selected" : ""}>Bình thường</option>
-              <option value="PIN" ${mode === "PIN" ? "selected" : ""}>Ghim lớp này</option>
-              <option value="EXCLUDE" ${mode === "EXCLUDE" ? "selected" : ""}>Loại bỏ</option>
-            </select>
-          </td>
-          <td><strong>${cls.classId}</strong></td>
-          <td>${cls.classType}</td>
-          <td>${schedStr}</td>
-          <td>${weeksStr}</td>
-          <td>${cls.enrolled}/${cls.maxSeats || "?"}</td>
-          <td>${cls.note || "—"}</td>
-        </tr>
-      `;
-    })
-    .join("");
+  function renderModalRows() {
+    const total = info.classes.length;
+    const selectedCount = info.classes.filter((c) => !entry.excludedIds.has(c.classId)).length;
+    summaryEl.textContent = `Đang chọn: ${selectedCount} / ${total} lớp`;
 
-  tbody.onchange = (e) => {
-    const cid = e.target.dataset.classMode;
-    if (!cid) return;
-    entry.pinnedIds.delete(cid);
-    entry.excludedIds.delete(cid);
-    if (e.target.value === "PIN") entry.pinnedIds.add(cid);
-    if (e.target.value === "EXCLUDE") entry.excludedIds.add(cid);
+    tbody.innerHTML = info.classes
+      .map((cls) => {
+        const isChecked = !entry.excludedIds.has(cls.classId);
+        const schedStr = cls.sessions
+          .map((s) => `T${s.day} (${formatMinutes(s.start)}–${formatMinutes(s.end)}) ${s.room}`)
+          .join(", ");
+        const weeksStr = cls.sessions.map((s) => s.weeksRaw).join("; ");
+
+        return `
+          <tr class="class-select-row ${isChecked ? "" : "row-excluded"}" data-row-cid="${cls.classId}">
+            <td style="text-align: center;">
+              <input type="checkbox" data-check-cid="${cls.classId}" ${isChecked ? "checked" : ""} />
+            </td>
+            <td><strong>${cls.classId}</strong></td>
+            <td>${cls.classType}</td>
+            <td>${schedStr}</td>
+            <td>${weeksStr}</td>
+            <td>${cls.enrolled}/${cls.maxSeats || "?"}</td>
+            <td>${cls.note || "—"}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  renderModalRows();
+
+  tbody.onclick = (e) => {
+    const row = e.target.closest("tr[data-row-cid]");
+    if (!row) return;
+    const cid = row.dataset.rowCid;
+
+    if (e.target.matches("input[data-check-cid]")) {
+      if (e.target.checked) entry.excludedIds.delete(cid);
+      else entry.excludedIds.add(cid);
+      renderModalRows();
+    } else {
+      if (entry.excludedIds.has(cid)) entry.excludedIds.delete(cid);
+      else entry.excludedIds.add(cid);
+      renderModalRows();
+    }
+  };
+
+  document.getElementById("btnSelectAllClasses").onclick = () => {
+    entry.excludedIds.clear();
+    renderModalRows();
+  };
+
+  document.getElementById("btnDeselectAllClasses").onclick = () => {
+    for (const cls of info.classes) {
+      entry.excludedIds.add(cls.classId);
+    }
+    renderModalRows();
   };
 
   document.getElementById("classFilterModal").showModal();
