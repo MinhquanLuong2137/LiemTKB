@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LiemTKB — Xếp Thời Khóa Biểu HUST</title>
+  <title>LiemTKB — Xếp Thời Khóa Biểu Đại Học Tối Giản</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=4" />
   <!-- Thư viện đọc Excel (.xlsx, .xls, .csv) chạy hoàn toàn trên trình duyệt -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
@@ -15,10 +15,10 @@
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand">
-        <span class="brand-mark">|=|</span>
+        <span class="brand-mark">L</span>
         <div>
           <h1 class="brand-title">LiemTKB</h1>
-          <p class="brand-sub">Công cụ xếp lịch học thông minh</p>
+          <p class="brand-sub">Công cụ xếp lịch học thông minh · Tuần chẵn/lẻ · Phân hóa phương án</p>
         </div>
       </div>
       <div class="topbar-actions">
@@ -159,7 +159,7 @@
 
     <!-- CỘT PHẢI: KẾT QUẢ & LƯỚI THỜI KHÓA BIỂU -->
     <section class="workspace">
-      <!-- Thanh điều khiển kết quả (luôn ở trên cùng để chuyển phương án nhanh) -->
+      <!-- Thanh điều khiển kết quả -->
       <div class="card result-bar">
         <div class="result-stats">
           <div>
@@ -248,7 +248,7 @@
         <div id="favoritesList" class="favorites-list"></div>
       </div>
 
-      <!-- Khối ghi chú & lưu ý phương án (đặt cuối trang để không cản trở chuyển TKB) -->
+      <!-- Khối ghi chú & lưu ý phương án (đặt cuối trang) -->
       <div id="warningsPanel" class="card warnings-card hidden">
         <div class="warnings-header">
           <strong>Ghi chú & Lưu ý phương án hiện tại</strong>
@@ -318,6 +318,6 @@
     </div>
   </dialog>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

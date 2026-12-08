@@ -1,11 +1,5 @@
 /**
  * LiemTKB — Công cụ xếp thời khóa biểu Đại học (HUST & các trường theo tín chỉ)
- * Tính năng cốt lõi:
- * - Đọc trực tiếp file Excel .xlsx/.xls/.csv & lưu bền vững bằng IndexedDB
- * - Ghép cặp tự động LT + BT + TN theo Mã_lớp_kèm
- * - Nhận diện học phần cần Thí nghiệm (cột Cần_TN, Khối_lượng LT-BT-TN-TH, hoặc lớp TN)
- * - Lọc loại bỏ lớp theo khóa Kxx (VD: 71 hoặc 70, 71), khoảng cách lớp trong ngày, hệ đào tạo...
- * - Chọn / Bỏ chọn nhanh từng lớp hoặc Chọn tất cả / Loại bỏ tất cả chỉ bằng 1 chạm
  */
 
 const STORAGE_KEYS = {
@@ -56,7 +50,7 @@ const HUST_PERIOD_END = {
 };
 
 // ============================================================================
-// 1. REGISTRY BỘ LỌC MỞ RỘNG (Dễ dàng thêm tiêu chí lọc mới tại đây)
+// 1. REGISTRY BỘ LỌC MỞ RỘNG
 // ============================================================================
 const FILTER_REGISTRY = [
   {
@@ -200,15 +194,16 @@ const FILTER_REGISTRY = [
 // 2. TRẠNG THÁI ỨNG DỤNG & INDEXEDDB
 // ============================================================================
 const state = {
-  allClasses: [],           // Danh sách lớp đã chuẩn hóa từ Excel
-  courseCatalog: new Map(), // Map<courseCode, { code, name, credits, requiresLab, classes }>
-  selectedCourses: [],      // [{ code, enabled, excludedIds: Set }]
-  allMatchedSchedules: [],  // Toàn bộ phương án hợp lệ tìm được
-  uniqueTimeCount: 0,       // Số khung giờ thực sự khác nhau
-  displayedSchedules: [],   // Danh sách đang duyệt theo chế độ hiển thị
+  allClasses: [],
+  courseCatalog: new Map(),
+  selectedCourses: [],
+  allMatchedSchedules: [],
+  uniqueTimeCount: 0,
+  displayedSchedules: [],
   isSearchCapped: false,
   currentIndex: 0,
-  favorites: []
+  favorites: [],
+  activeFilterCourseCode: null
 };
 
 function openIDB() {
@@ -282,31 +277,25 @@ function normalizeHeader(str) {
     .replace(/[^a-z0-9]/g, "");
 }
 
-/**
- * Tách danh sách số khóa từ input người dùng (VD: "71", "K71", "70, 71" -> ["70", "71"])
- */
 function parseCohortNumbers(rawVal) {
   const txt = String(rawVal || "").trim().toUpperCase();
   if (!txt) return [];
   const tokens = txt.split(/[\s,;]+/).filter(Boolean);
   const nums = new Set();
   for (const tok of tokens) {
-    const m = tok.match(/^K?(\d{2})$/);
+    const m = tok.match(/^K?(\d{1,3})$/);
     if (m) nums.add(m[1]);
   }
   return Array.from(nums);
 }
 
-/**
- * Kiểm tra lớp có thuộc một trong các khóa Kxx cần loại bỏ không
- * (VD: "Khoa học máy tính-K70S", "Khối kiến thức LLCT-K69C", "K71"...)
- */
 function matchesAnyCohort(cls, cohortNumbers) {
   const combined = `${cls.program || ""} ${cls.note || ""}`.toUpperCase();
   if (!combined.trim()) return false;
   for (const xx of cohortNumbers) {
-    const regex = new RegExp(`(?:^|[^A-Z0-9])K${xx}(?![0-9])`, "i");
-    if (regex.test(combined)) return true;
+    const regexK = new RegExp(`(?:^|[^A-Z0-9])K${xx}(?![0-9])`, "i");
+    const regexKhoa = new RegExp(`(?:KHÓA|KHOA)\\s*${xx}(?![0-9])`, "i");
+    if (regexK.test(combined) || regexKhoa.test(combined)) return true;
   }
   return false;
 }
@@ -677,10 +666,8 @@ function areTwoSessionsCompatible(s1, s2) {
 
   const [first, second] = s1.start <= s2.start ? [s1, s2] : [s2, s1];
 
-  // 1. Trùng giờ trực tiếp
   if (first.end > second.start) return false;
 
-  // 2. Cách >= 10 phút trừ khi cùng phòng
   const gap = second.start - first.end;
   const sameRoom =
     first.room &&
@@ -689,7 +676,6 @@ function areTwoSessionsCompatible(s1, s2) {
 
   if (!sameRoom && gap < 10) return false;
 
-  // 3. Quy tắc nghỉ trưa 11:00 (660) – 12:30 (750)
   if (first.end > 660 && second.start <= 750) return false;
 
   return true;
@@ -833,7 +819,6 @@ function evaluateSchedule(classes) {
     }
   };
 
-  // 1. Học phần cần Thí nghiệm (TN)
   const courseCodesInSchedule = Array.from(new Set(classes.map((c) => c.courseCode)));
   for (const code of courseCodesInSchedule) {
     const info = state.courseCatalog.get(code);
@@ -856,7 +841,6 @@ function evaluateSchedule(classes) {
     }
   }
 
-  // 2. Sĩ số & Ghi chú kèm Mã HP + Tên học phần
   for (const cls of classes) {
     const courseTag = `${cls.courseCode} – ${cls.courseName}`;
     if (cls.maxSeats > 0 && cls.enrolled >= cls.maxSeats) {
@@ -878,20 +862,17 @@ function evaluateSchedule(classes) {
     }
   }
 
-  // 3. Khác hệ đào tạo giữa các môn
   const programs = new Set(classes.map((c) => detectProgramGroup(c)));
   if (programs.size > 1) {
     pushWarning("mixed-prog", "Tổ hợp có chứa lớp thuộc nhiều hệ đào tạo khác nhau (Chuẩn / Tài năng / ELITECH / SIE).");
   }
 
-  // 4. Học quá dày trong 1 ngày (> 360 phút ~ 8 tiết)
   for (let d = 2; d <= 7; d++) {
     if (dayMinutes[d] > 360) {
       pushWarning(`heavy-${d}`, `Thứ ${d} có lịch học dày (${Math.round(dayMinutes[d] / 45)} tiết trong ngày).`);
     }
   }
 
-  // 5 & 6. Trùng khung giờ khác tuần (Chẵn/Lẻ) & Chuyển tòa nhà sát giờ
   for (let i = 0; i < sessions.length; i++) {
     for (let j = i + 1; j < sessions.length; j++) {
       const a = sessions[i];
@@ -1136,7 +1117,7 @@ function generateAllSchedules() {
 }
 
 // ============================================================================
-// 7. HIỂN THỊ GIAO DIỆN & LƯỚI THỜI KHÓA BIỂU (CHẴN / LẺ)
+// 7. HIỂN THỊ GIAO DIỆN & LƯỚI THỜI KHÓA BIỂU
 // ============================================================================
 function renderDynamicFilters() {
   const container = document.getElementById("dynamicFiltersContainer");
@@ -1661,7 +1642,6 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("btnGenerate").addEventListener("click", generateAllSchedules);
 
-  // Điều hướng phương án bằng nút và phím mũi tên trái/phải
   document.getElementById("btnPrevSchedule").addEventListener("click", () => {
     if (state.currentIndex > 0) {
       state.currentIndex--;
@@ -1757,10 +1737,48 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderStatsTable(e.target.value)
   );
 
+  // Xử lý hộp thoại Chọn lớp / Chọn tất cả / Loại bỏ tất cả
   const classModal = document.getElementById("classFilterModal");
   document.getElementById("btnCloseClassFilter").addEventListener("click", () => {
     classModal.close();
     renderCourseList();
+  });
+
+  document.getElementById("btnSelectAllClasses").addEventListener("click", () => {
+    const code = state.activeFilterCourseCode;
+    const entry = state.selectedCourses.find((c) => c.code === code);
+    if (!entry) return;
+    entry.excludedIds.clear();
+    renderClassFilterModalRows();
+  });
+
+  document.getElementById("btnDeselectAllClasses").addEventListener("click", () => {
+    const code = state.activeFilterCourseCode;
+    const info = state.courseCatalog.get(code);
+    const entry = state.selectedCourses.find((c) => c.code === code);
+    if (!info || !entry) return;
+    for (const cls of info.classes) {
+      entry.excludedIds.add(cls.classId);
+    }
+    renderClassFilterModalRows();
+  });
+
+  document.getElementById("classFilterModalBody").addEventListener("click", (e) => {
+    const row = e.target.closest("tr[data-row-cid]");
+    if (!row) return;
+    const cid = row.dataset.rowCid;
+    const code = state.activeFilterCourseCode;
+    const entry = state.selectedCourses.find((c) => c.code === code);
+    if (!entry) return;
+
+    if (e.target.matches("input[data-check-cid]")) {
+      if (e.target.checked) entry.excludedIds.delete(cid);
+      else entry.excludedIds.add(cid);
+    } else {
+      if (entry.excludedIds.has(cid)) entry.excludedIds.delete(cid);
+      else entry.excludedIds.add(cid);
+    }
+    renderClassFilterModalRows();
   });
 });
 
@@ -1789,76 +1807,53 @@ function renderStatsTable(keyword) {
   tbody.innerHTML = rows.join("");
 }
 
+function renderClassFilterModalRows() {
+  const code = state.activeFilterCourseCode;
+  const info = state.courseCatalog.get(code);
+  const entry = state.selectedCourses.find((c) => c.code === code);
+  if (!info || !entry) return;
+
+  const tbody = document.getElementById("classFilterModalBody");
+  const summaryEl = document.getElementById("classFilterSummaryText");
+
+  const total = info.classes.length;
+  const selectedCount = info.classes.filter((c) => !entry.excludedIds.has(c.classId)).length;
+  summaryEl.textContent = `Đang chọn: ${selectedCount} / ${total} lớp`;
+
+  tbody.innerHTML = info.classes
+    .map((cls) => {
+      const isChecked = !entry.excludedIds.has(cls.classId);
+      const schedStr = cls.sessions
+        .map((s) => `T${s.day} (${formatMinutes(s.start)}–${formatMinutes(s.end)}) ${s.room}`)
+        .join(", ");
+      const weeksStr = cls.sessions.map((s) => s.weeksRaw).join("; ");
+
+      return `
+        <tr class="class-select-row ${isChecked ? "" : "row-excluded"}" data-row-cid="${cls.classId}">
+          <td style="text-align: center;">
+            <input type="checkbox" data-check-cid="${cls.classId}" ${isChecked ? "checked" : ""} />
+          </td>
+          <td><strong>${cls.classId}</strong></td>
+          <td>${cls.classType}</td>
+          <td>${schedStr}</td>
+          <td>${weeksStr}</td>
+          <td>${cls.enrolled}/${cls.maxSeats || "?"}</td>
+          <td>${cls.note || "—"}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
 function openClassFilterModal(courseCode) {
   const info = state.courseCatalog.get(courseCode);
   const entry = state.selectedCourses.find((c) => c.code === courseCode);
   if (!info || !entry) return;
 
+  state.activeFilterCourseCode = courseCode;
   document.getElementById("classFilterModalTitle").textContent =
     `Chọn lớp: ${info.code} – ${info.name}${info.requiresLab ? " (Học phần cần thí nghiệm)" : ""}`;
 
-  const tbody = document.getElementById("classFilterModalBody");
-  const summaryEl = document.getElementById("classFilterSummaryText");
-
-  function renderModalRows() {
-    const total = info.classes.length;
-    const selectedCount = info.classes.filter((c) => !entry.excludedIds.has(c.classId)).length;
-    summaryEl.textContent = `Đang chọn: ${selectedCount} / ${total} lớp`;
-
-    tbody.innerHTML = info.classes
-      .map((cls) => {
-        const isChecked = !entry.excludedIds.has(cls.classId);
-        const schedStr = cls.sessions
-          .map((s) => `T${s.day} (${formatMinutes(s.start)}–${formatMinutes(s.end)}) ${s.room}`)
-          .join(", ");
-        const weeksStr = cls.sessions.map((s) => s.weeksRaw).join("; ");
-
-        return `
-          <tr class="class-select-row ${isChecked ? "" : "row-excluded"}" data-row-cid="${cls.classId}">
-            <td style="text-align: center;">
-              <input type="checkbox" data-check-cid="${cls.classId}" ${isChecked ? "checked" : ""} />
-            </td>
-            <td><strong>${cls.classId}</strong></td>
-            <td>${cls.classType}</td>
-            <td>${schedStr}</td>
-            <td>${weeksStr}</td>
-            <td>${cls.enrolled}/${cls.maxSeats || "?"}</td>
-            <td>${cls.note || "—"}</td>
-          </tr>
-        `;
-      })
-      .join("");
-  }
-
-  renderModalRows();
-
-  tbody.onclick = (e) => {
-    const row = e.target.closest("tr[data-row-cid]");
-    if (!row) return;
-    const cid = row.dataset.rowCid;
-
-    if (e.target.matches("input[data-check-cid]")) {
-      if (e.target.checked) entry.excludedIds.delete(cid);
-      else entry.excludedIds.add(cid);
-      renderModalRows();
-    } else {
-      if (entry.excludedIds.has(cid)) entry.excludedIds.delete(cid);
-      else entry.excludedIds.add(cid);
-      renderModalRows();
-    }
-  };
-
-  document.getElementById("btnSelectAllClasses").onclick = () => {
-    entry.excludedIds.clear();
-    renderModalRows();
-  };
-
-  document.getElementById("btnDeselectAllClasses").onclick = () => {
-    for (const cls of info.classes) {
-      entry.excludedIds.add(cls.classId);
-    }
-    renderModalRows();
-  };
-
+  renderClassFilterModalRows();
   document.getElementById("classFilterModal").showModal();
 }
