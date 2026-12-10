@@ -7,8 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=4" />
-  <!-- Thư viện đọc Excel (.xlsx, .xls, .csv) chạy hoàn toàn trên trình duyệt -->
+  <link rel="stylesheet" href="style.css?v=5" />
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -18,19 +17,31 @@
         <span class="brand-mark">|=|</span>
         <div>
           <h1 class="brand-title">LiemTKB</h1>
-          <p class="brand-sub">Công cụ xếp lịch học HUST · v1.0.4</p>
+          <p class="brand-sub">Công cụ xếp lịch học HUST · v1.1.0</p>
         </div>
       </div>
       <div class="topbar-actions">
+        <button type="button" id="btnOpenSettings" class="btn btn-primary btn-settings-hero hidden">
+          ⚙ Cài đặt & Bộ lọc
+        </button>
         <button type="button" id="btnOpenStats" class="btn btn-outline" disabled>Thống kê lớp mở</button>
         <button type="button" id="btnClearStorage" class="btn btn-ghost" title="Xóa dữ liệu Excel đã lưu trong trình duyệt">Xóa bộ nhớ</button>
       </div>
     </div>
   </header>
 
-  <main class="container main-layout">
-    <!-- CỘT TRÁI: NHẬP LIỆU & BỘ LỌC -->
-    <aside class="sidebar">
+  <!-- TRANG MỞ ĐẦU (HIỆN KHI CHƯA CÓ TKB HOẶC CHƯA XẾP LỊCH LẦN ĐẦU) -->
+  <section id="onboardingScreen" class="container onboarding-screen">
+    <div class="onboarding-intro">
+      <h2>Thiết lập dữ liệu & Học phần để bắt đầu</h2>
+      <p>Tải file Excel thời khóa biểu, chọn các học phần dự định đăng ký và tùy chỉnh điều kiện lọc, sau đó bấm <strong>Xếp thời khóa biểu</strong>.</p>
+    </div>
+    <div id="onboardingMount"></div>
+  </section>
+
+  <!-- KHỐI CẤU HÌNH DÙNG CHUNG (TỰ ĐỘNG CHUYỂN GIỮA TRANG MỞ ĐẦU VÀ CỬA SỔ CÀI ĐẶT) -->
+  <div id="configWorkspaceRoot" class="config-grid">
+    <div class="config-col">
       <!-- BƯỚC 1: TẢI FILE EXCEL -->
       <section class="card">
         <div class="card-header">
@@ -41,7 +52,7 @@
         <label for="excelInput" id="dropZone" class="dropzone">
           <input type="file" id="excelInput" accept=".xlsx,.xls,.csv" hidden />
           <div class="dropzone-title">Chọn hoặc kéo thả file Excel TKB</div>
-          <div class="dropzone-hint">Lưu dữ liệu trên trình duyệt</div>
+          <div class="dropzone-hint">Tự động nhận diện cột & lưu an toàn trên trình duyệt</div>
         </label>
 
         <div id="fileStatus" class="status-box hidden">
@@ -64,35 +75,57 @@
           <h2>Học phần dự định đăng ký</h2>
         </div>
 
-        <label class="field-label" for="courseCodesInput">
-          Nhập danh sách mã học phần (cách nhau bởi dấu cách, dấu phẩy hoặc xuống dòng):
-        </label>
-        <div class="input-group">
-          <textarea
-            id="courseCodesInput"
-            rows="2"
-            placeholder="Ví dụ: IT3011 IT3080 MI1114 SSH1131"
-          ></textarea>
-          <button type="button" id="btnAddCourses" class="btn btn-primary btn-full">
-            Thêm danh sách học phần
+        <!-- Chuyển chế độ nhập học phần -->
+        <div class="mode-tabs" role="tablist">
+          <button type="button" class="mode-tab active" data-course-input-tab="search">
+            Tìm theo tên / mã (Gợi ý)
           </button>
+          <button type="button" class="mode-tab" data-course-input-tab="batch">
+            Nhập mã hàng loạt
+          </button>
+        </div>
+
+        <!-- Chế độ 1: Tìm theo tên / mã có gợi ý -->
+        <div id="courseSearchPane" class="course-input-pane">
+          <div class="search-suggest-wrap">
+            <input
+              type="text"
+              id="courseSearchInput"
+              class="text-input"
+              placeholder="Gõ tên học phần hoặc mã HP (VD: Giải tích, Vật lý, IT3011)..."
+              autocomplete="off"
+            />
+            <div id="courseSuggestDropdown" class="suggest-dropdown hidden"></div>
+          </div>
+        </div>
+
+        <!-- Chế độ 2: Nhập mã hàng loạt -->
+        <div id="courseBatchPane" class="course-input-pane hidden">
+          <div class="input-group">
+            <textarea
+              id="courseCodesInput"
+              rows="2"
+              placeholder="Nhập danh sách mã HP: IT3011 IT3080 MI1114 SSH1131"
+            ></textarea>
+            <button type="button" id="btnAddCourses" class="btn btn-primary btn-full">
+              Thêm danh sách mã học phần
+            </button>
+          </div>
         </div>
 
         <div id="courseLookupAlert" class="alert alert-warn hidden"></div>
 
         <div class="course-toolbar">
           <span>Đã chọn: <strong id="selectedCredits">0</strong> tín chỉ (<span id="selectedCourseCount">0</span> HP)</span>
-          <label class="checkbox-inline" title="Tự động ghép lớp Thí nghiệm (TN) đi kèm nếu có mở trong file Excel">
-            <input type="checkbox" id="chkIncludeTN" checked />
-            <span>Ghép lớp Thí Nghiệm</span>
-          </label>
         </div>
 
         <div id="courseList" class="course-list">
-          <div class="empty-inline">Chưa có học phần nào. Hãy tải file Excel và nhập mã học phần.</div>
+          <div class="empty-inline">Chưa có học phần nào. Hãy tải file Excel và thêm học phần.</div>
         </div>
       </section>
+    </div>
 
+    <div class="config-col">
       <!-- BƯỚC 3: BỘ LỌC & RÀNG BUỘC -->
       <section class="card">
         <div class="card-header">
@@ -144,120 +177,123 @@
         <!-- Các bộ lọc mở rộng từ FILTER_REGISTRY -->
         <div id="dynamicFiltersContainer" class="dynamic-filters"></div>
 
-        <!-- Quy tắc cứng đang kích hoạt -->
-        <div class="rules-summary">
-          <div>• Cách nhau tối thiểu <strong>10 phút</strong> nếu khác phòng (cùng phòng cho phép 0 phút).</div>
-          <div>• Nghỉ trưa <strong>11:00 – 12:30</strong>: không học sát trưa nếu có ca 12:30 và ngược lại.</div>
-          <div>• Cho phép trùng giờ nếu khác tuần (<strong>tuần chẵn / tuần lẻ</strong> không giao nhau).</div>
-        </div>
-
         <button type="button" id="btnGenerate" class="btn btn-primary btn-lg btn-full">
-          Xếp tất cả thời khóa biểu khả thi
+          Xếp thời khóa biểu
         </button>
       </section>
-    </aside>
+    </div>
+  </div>
 
-    <!-- CỘT PHẢI: KẾT QUẢ & LƯỚI THỜI KHÓA BIỂU -->
-    <section class="workspace">
-      <!-- Thanh điều khiển kết quả -->
-      <div class="card result-bar">
-        <div class="result-stats">
-          <div>
-            <span class="result-label">Phương án tìm thấy:</span>
-            <strong id="totalResultsCount" class="result-number">0</strong>
-            <span id="distinctSummaryText" class="muted-text-inline"></span>
-          </div>
-          <div class="pager">
-            <button type="button" id="btnPrevSchedule" class="btn btn-outline btn-sm" disabled title="Phím mũi tên trái (←)">← Trước</button>
-            <span id="currentScheduleIndex" class="mono-badge">0 / 0</span>
-            <button type="button" id="btnNextSchedule" class="btn btn-outline btn-sm" disabled title="Phím mũi tên phải (→)">Sau →</button>
-          </div>
+  <!-- MÀN HÌNH THỜI KHÓA BIỂU CHÍNH (TOÀN MÀN HÌNH, KHÔNG SIDEBAR) -->
+  <main id="mainWorkspace" class="container workspace-full hidden">
+    <!-- Thanh điều khiển kết quả -->
+    <div class="card result-bar">
+      <div class="result-stats">
+        <div>
+          <span class="result-label">Phương án tìm thấy:</span>
+          <strong id="totalResultsCount" class="result-number">0</strong>
+          <span id="distinctSummaryText" class="muted-text-inline"></span>
         </div>
-
-        <div class="result-controls">
-          <select id="resultModeSelect" class="select-input" aria-label="Chế độ lọc trùng & số lượng phương án">
-            <option value="TOP500_DIVERSE">Chế độ: Top 500</option>
-            <option value="ALL_UNIQUE_TIME">Chế độ: Tất cả khung giờ khác nhau</option>
-            <option value="ALL_RAW">Chế độ: Xem hết tất cả phương án</option>
-          </select>
-
-          <select id="sortSelect" class="select-input" aria-label="Sắp xếp kết quả">
-            <option value="warnings">Ưu tiên: Ít lưu ý nhất</option>
-            <option value="daysOff">Ưu tiên: Nhiều ngày nghỉ nhất</option>
-            <option value="compact">Ưu tiên: Các lớp gần nhau nhất</option>
-          </select>
-
-          <select id="weekViewSelect" class="select-input" aria-label="Chế độ xem tuần">
-            <option value="ALL">Hiển thị: Tất cả tuần</option>
-            <option value="EVEN">Chỉ xem Tuần Chẵn</option>
-            <option value="ODD">Chỉ xem Tuần Lẻ</option>
-          </select>
-
-          <button type="button" id="btnCopyCodes" class="btn btn-outline btn-sm" disabled>Copy mã lớp</button>
-          <button type="button" id="btnSaveFavorite" class="btn btn-outline btn-sm" disabled>Lưu phương án</button>
+        <div class="pager">
+          <button type="button" id="btnPrevSchedule" class="btn btn-outline btn-sm" disabled title="Phím mũi tên trái (←)">← Trước</button>
+          <span id="currentScheduleIndex" class="mono-badge">0 / 0</span>
+          <button type="button" id="btnNextSchedule" class="btn btn-outline btn-sm" disabled title="Phím mũi tên phải (→)">Sau →</button>
         </div>
       </div>
 
-      <!-- Lưới thời khóa biểu trực quan -->
-      <div class="card timetable-card">
-        <div id="timetableEmpty" class="empty-state">
-          <h3>Sẵn sàng xếp thời khóa biểu</h3>
-          <p>Tải file Excel thời khóa biểu của trường ở cột bên trái, nhập danh sách mã học phần và bấm <strong>Xếp tất cả thời khóa biểu khả thi</strong>.</p>
-        </div>
+      <div class="result-controls">
+        <select id="resultModeSelect" class="select-input" aria-label="Chế độ lọc trùng & số lượng phương án">
+          <option value="TOP500_DIVERSE">Chế độ: Top 500 phân hóa</option>
+          <option value="ALL_UNIQUE_TIME">Chế độ: Tất cả khung giờ khác nhau</option>
+          <option value="ALL_RAW">Chế độ: Xem hết tất cả phương án</option>
+        </select>
 
-        <div id="timetableWrapper" class="timetable-wrapper hidden">
-          <div id="timetableGrid" class="timetable-grid"></div>
-        </div>
+        <select id="sortSelect" class="select-input" aria-label="Sắp xếp kết quả">
+          <option value="daysOff">Ưu tiên: Nhiều ngày nghỉ nhất</option>
+          <option value="compact">Ưu tiên: Các lớp gần nhau nhất</option>
+        </select>
+
+        <select id="weekViewSelect" class="select-input" aria-label="Chế độ xem tuần">
+          <option value="ALL">Hiển thị: Tất cả tuần</option>
+          <option value="EVEN">Chỉ xem Tuần Chẵn</option>
+          <option value="ODD">Chỉ xem Tuần Lẻ</option>
+        </select>
+
+        <button type="button" id="btnCopyCodes" class="btn btn-outline btn-sm" disabled>Copy mã lớp</button>
+        <button type="button" id="btnSaveFavorite" class="btn btn-outline btn-sm" disabled>Lưu phương án</button>
+      </div>
+    </div>
+
+    <!-- Lưới thời khóa biểu trực quan -->
+    <div class="card timetable-card">
+      <div id="timetableEmpty" class="empty-state">
+        <h3>Không có phương án phù hợp</h3>
+        <p>Hãy bấm nút <strong>⚙ Cài đặt & Bộ lọc</strong> ở góc trên bên phải để tuỳ chỉnh điều kiện lọc hoặc chọn lại học phần.</p>
       </div>
 
-      <!-- Bảng chi tiết danh sách mã lớp của phương án đang xem -->
-      <div id="selectedClassesCard" class="card hidden">
-        <div class="card-header space-between">
-          <div>
-            <h2>Danh sách mã lớp trong phương án này</h2>
-            <div id="sameTimeVariantHint" class="muted-text"></div>
-          </div>
-          <span id="scheduleMetricsText" class="muted-text"></span>
-        </div>
-        <div class="table-scroll">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Mã lớp</th>
-                <th>Mã lớp kèm</th>
-                <th>Mã HP</th>
-                <th>Tên học phần</th>
-                <th>Loại</th>
-                <th>Lịch học & Phòng</th>
-                <th>Tuần</th>
-                <th>Sĩ số</th>
-                <th>Hệ / Ghi chú</th>
-              </tr>
-            </thead>
-            <tbody id="selectedClassesBody"></tbody>
-          </table>
-        </div>
+      <div id="timetableWrapper" class="timetable-wrapper hidden">
+        <div id="timetableGrid" class="timetable-grid"></div>
       </div>
+    </div>
 
-      <!-- Các phương án đã lưu để đối chiếu -->
-      <div id="favoritesCard" class="card hidden">
-        <div class="card-header space-between">
-          <h2>Phương án đã lưu so sánh</h2>
-          <button type="button" id="btnClearFavorites" class="link-btn">Xóa tất cả</button>
+    <!-- Bảng chi tiết danh sách mã lớp của phương án đang xem -->
+    <div id="selectedClassesCard" class="card hidden">
+      <div class="card-header space-between">
+        <div>
+          <h2>Danh sách mã lớp trong phương án này</h2>
+          <div id="sameTimeVariantHint" class="muted-text"></div>
         </div>
-        <div id="favoritesList" class="favorites-list"></div>
+        <span id="scheduleMetricsText" class="muted-text"></span>
       </div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Mã lớp</th>
+              <th>Mã lớp kèm</th>
+              <th>Mã HP</th>
+              <th>Tên học phần</th>
+              <th>Loại</th>
+              <th>Lịch học & Phòng</th>
+              <th>Tuần</th>
+              <th>Sĩ số</th>
+              <th>Hệ / Ghi chú</th>
+            </tr>
+          </thead>
+          <tbody id="selectedClassesBody"></tbody>
+        </table>
+      </div>
+    </div>
 
-      <!-- Khối ghi chú & lưu ý phương án (đặt cuối trang) -->
-      <div id="warningsPanel" class="card warnings-card hidden">
-        <div class="warnings-header">
-          <strong>Ghi chú & Lưu ý phương án hiện tại</strong>
-          <span id="warningCountBadge" class="tag tag-amber">0 lưu ý</span>
-        </div>
-        <ul id="warningsList" class="warnings-list"></ul>
+    <!-- Các phương án đã lưu để đối chiếu -->
+    <div id="favoritesCard" class="card hidden">
+      <div class="card-header space-between">
+        <h2>Phương án đã lưu so sánh</h2>
+        <button type="button" id="btnClearFavorites" class="link-btn">Xóa tất cả</button>
       </div>
-    </section>
+      <div id="favoritesList" class="favorites-list"></div>
+    </div>
+
+    <!-- Khối ghi chú & lưu ý phương án -->
+    <div id="warningsPanel" class="card warnings-card hidden">
+      <div class="warnings-header">
+        <strong>Ghi chú & Lưu ý phương án hiện tại</strong>
+        <span id="warningCountBadge" class="tag tag-amber">0 lưu ý</span>
+      </div>
+      <ul id="warningsList" class="warnings-list"></ul>
+    </div>
   </main>
+
+  <!-- MODAL CÀI ĐẶT & BỘ LỌC (THAY THẾ SIDEBAR) -->
+  <dialog id="settingsModal" class="modal modal-settings">
+    <div class="modal-header">
+      <h3>Cài đặt dữ liệu & Bộ lọc</h3>
+      <button type="button" id="btnCloseSettings" class="btn btn-outline btn-sm">Đóng</button>
+    </div>
+    <div class="modal-body modal-settings-body">
+      <div id="settingsMount"></div>
+    </div>
+  </dialog>
 
   <!-- MODAL THỐNG KÊ LỚP MỞ -->
   <dialog id="statsModal" class="modal">
@@ -318,6 +354,6 @@
     </div>
   </dialog>
 
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
