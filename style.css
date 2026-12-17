@@ -1278,3 +1278,146 @@ textarea:focus,
     padding-bottom: 10px;
   }
 }
+
+
+/* === Lớp tự đi kèm (LT ← BT) & Trạng thái lớp === */
+.lab-badge-linked {
+  background-color: var(--red-tint);
+  color: var(--red-primary);
+  border-color: var(--red-border);
+}
+
+.tag-auto-linked {
+  background-color: var(--red-tint);
+  color: var(--red-primary);
+  border: 1px solid var(--red-border);
+  font-size: 10px;
+  padding: 1px 5px;
+  margin-left: 4px;
+}
+
+.tag-closed {
+  background-color: #F5F5F4;
+  color: #57534E;
+  border: 1px solid #D6D3D1;
+  font-size: 10px;
+  padding: 1px 5px;
+}
+
+.class-group-sub {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+  font-weight: 400;
+}
+
+.class-linked-tree-row > td {
+  background-color: var(--bg-ivory);
+  padding: 10px;
+}
+
+.linked-tree-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.linked-pair-card {
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--red-primary);
+  border-radius: var(--radius);
+  background-color: var(--bg-surface);
+  padding: 10px 12px;
+}
+
+.linked-pair-card.is-excluded {
+  opacity: 0.62;
+  border-left-color: var(--border-strong);
+}
+
+.linked-parent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--border-line);
+}
+
+.linked-parent-row input[type="checkbox"],
+.linked-child-card input[type="checkbox"] {
+  accent-color: var(--red-primary);
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.linked-parent-title {
+  font-size: 13px;
+  color: var(--ink-main);
+}
+
+.linked-parent-count {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-left: 4px;
+}
+
+.linked-parent-meta {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.linked-children-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  padding-left: 26px;
+}
+
+.linked-child-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-line);
+  border-radius: var(--radius);
+  background-color: var(--bg-ivory);
+  cursor: pointer;
+}
+
+.linked-child-card:hover {
+  border-color: var(--red-primary);
+  background-color: var(--red-tint);
+}
+
+.linked-child-card.is-excluded {
+  opacity: 0.52;
+  background-color: var(--bg-surface);
+}
+
+.linked-child-title {
+  font-size: 12px;
+  color: var(--ink-main);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.linked-child-sched {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  color: var(--red-primary);
+  margin-top: 2px;
+}
+
+.linked-child-meta {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: 1px;
+}

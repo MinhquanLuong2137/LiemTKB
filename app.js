@@ -1,11 +1,12 @@
 /**
  * LiemTKB — Công cụ xếp thời khóa biểu HUST
- * - Giao diện mở đầu (Onboarding) khi chưa có dữ liệu / chưa xếp lịch
- * - Workspace toàn màn hình (không sidebar) + Cửa sổ Cài đặt & Bộ lọc
+ * - Giao diện mở đầu (Onboarding) & Workspace toàn màn hình + Cửa sổ Cài đặt & Bộ lọc
  * - Hỗ trợ tìm học phần theo tên/mã có gợi ý tự động & nhập mã hàng loạt
+ * - Hỗ trợ lớp tự đi kèm (VD: SSH1111/SSH1121: chọn lớp BT tự kéo theo lớp LT)
+ *   với giao diện lồng cha–con trong modal Chọn lớp và bỏ qua mã tự kèm khi Copy mã lớp
  * - Hỗ trợ ghép lớp TN (Thí nghiệm) theo từng môn, tách nhóm LT / BT / LT+BT / TN
- * - Không ghép chéo Tài năng ↔ CT Chuẩn, tôn trọng mã lớp kèm (linkedId)
- * - Lọc loại bỏ lớp khóa Kxx, chọn/bỏ chọn theo từng nhóm hoặc 1 chạm
+ * - Lọc sạch "NULL" từ file Excel (kể cả dữ liệu cũ trong IndexedDB)
+ * - Lưu cột Trạng thái (cảnh báo & lọc lớp "Kết thúc ĐK")
  */
 
 const STORAGE_KEYS = {
@@ -69,6 +70,13 @@ const FILTER_REGISTRY = [
       if (cohorts.length === 0) return true;
       return !matchesAnyCohort(cls, cohorts);
     }
+  },
+  {
+    id: "hideClosedReg",
+    label: "Ẩn lớp đã \"Kết thúc ĐK\"",
+    type: "checkbox",
+    defaultValue: false,
+    classFilter: (cls, checked) => !checked || !isClosedRegistrationStatus(cls.status)
   },
   {
     id: "maxClassGap",
@@ -285,6 +293,16 @@ function escapeHtml(str) {
     .replace(/'/g, "&" + "#39;");
 }
 
+function cleanExcelText(val) {
+  const s = String(val ?? "").trim();
+  if (!s || /^(null|undefined|nan)$/i.test(s)) return "";
+  return s;
+}
+
+function isClosedRegistrationStatus(status) {
+  return /kết thúc\s*đk|ket thuc\s*dk|đóng\s*đk|dong\s*dk/i.test(cleanExcelText(status));
+}
+
 function normalizeSearchText(str) {
   return String(str || "")
     .trim()
@@ -299,7 +317,7 @@ function normalizeHeader(str) {
 }
 
 function normalizeClassType(rawType) {
-  const cleaned = String(rawType || "").trim().toUpperCase().replace(/\s+/g, "");
+  const cleaned = cleanExcelText(rawType).toUpperCase().replace(/\s+/g, "");
   if (!cleaned) return "LT+BT";
   if (
     cleaned === "TN" ||
@@ -361,7 +379,7 @@ function matchesAnyCohort(cls, cohortNumbers) {
 }
 
 function parseTimeRange(rawTime, startPeriod, endPeriod) {
-  const txt = String(rawTime || "").trim();
+  const txt = cleanExcelText(rawTime);
   const m = txt.match(/(\d{1,2})[:hH]?(\d{2})\s*[-–~]\s*(\d{1,2})[:hH]?(\d{2})/);
   if (m) {
     const start = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
@@ -384,7 +402,7 @@ function formatMinutes(mins) {
 }
 
 function parseDay(rawDay) {
-  const s = String(rawDay || "").trim().toUpperCase();
+  const s = cleanExcelText(rawDay).toUpperCase();
   if (!s) return null;
   if (s.includes("CN") || s === "8" || s.includes("CHỦ NHẬT")) return 8;
   const m = s.match(/([2-7])/);
@@ -392,7 +410,7 @@ function parseDay(rawDay) {
 }
 
 function parseWeeks(rawWeeks) {
-  const text = String(rawWeeks || "").trim().toLowerCase();
+  const text = cleanExcelText(rawWeeks).toLowerCase();
   const weeks = new Set();
   if (!text) {
     for (let w = 1; w <= 16; w++) weeks.add(w);
@@ -503,7 +521,7 @@ function detectProgramGroup(cls) {
 }
 
 function extractBuilding(room) {
-  const m = String(room || "").trim().toUpperCase().match(/^([A-Z]+\d*)/);
+  const m = cleanExcelText(room).toUpperCase().match(/^([A-Z]+\d*)/);
   return m ? m[1] : "";
 }
 
@@ -579,11 +597,11 @@ function parseExcelWorkbook(workbook) {
 
   for (let r = bestHeaderRowIdx + 1; r < rows.length; r++) {
     const row = rows[r];
-    const classId = String(row[bestColMap.classId] ?? "").trim();
-    const courseCode = String(row[bestColMap.courseCode] ?? "").trim().toUpperCase();
+    const classId = cleanExcelText(row[bestColMap.classId]);
+    const courseCode = cleanExcelText(row[bestColMap.courseCode]).toUpperCase();
     if (!classId || !courseCode) continue;
 
-    const status = bestColMap.status !== undefined ? String(row[bestColMap.status] ?? "").trim() : "";
+    const status = bestColMap.status !== undefined ? cleanExcelText(row[bestColMap.status]) : "";
     if (/hủy|huỷ|cancel/i.test(status)) {
       skippedCancelled++;
       continue;
@@ -597,41 +615,45 @@ function parseExcelWorkbook(workbook) {
     );
 
     if (!classMap.has(classId)) {
-      const rawCredit = bestColMap.credits !== undefined ? String(row[bestColMap.credits] ?? "") : "";
+      const rawCredit = bestColMap.credits !== undefined ? cleanExcelText(row[bestColMap.credits]) : "";
       const creditMatch = rawCredit.match(/(\d+(?:[.,]\d+)?)/);
       const credits = creditMatch ? parseFloat(creditMatch[1].replace(",", ".")) : 0;
 
-      const rawNeedLab = bestColMap.needLab !== undefined ? String(row[bestColMap.needLab] ?? "") : "";
+      const rawNeedLab = bestColMap.needLab !== undefined ? cleanExcelText(row[bestColMap.needLab]) : "";
       const requiresLab = detectLabFromMetadata(rawCredit, rawNeedLab);
 
       const rawType = bestColMap.classType !== undefined ? row[bestColMap.classType] : "LT+BT";
-      const linkedId = bestColMap.linkedId !== undefined ? String(row[bestColMap.linkedId] ?? "").trim() : "";
-      const batch = bestColMap.batch !== undefined ? String(row[bestColMap.batch] ?? "").trim().toUpperCase() : "AB";
+      const linkedId = bestColMap.linkedId !== undefined ? cleanExcelText(row[bestColMap.linkedId]) : "";
+      const batch = bestColMap.batch !== undefined ? cleanExcelText(row[bestColMap.batch]).toUpperCase() : "AB";
 
       classMap.set(classId, {
         classId,
         linkedId: linkedId && linkedId !== classId ? linkedId : "",
         courseCode,
-        courseName: bestColMap.courseName !== undefined ? String(row[bestColMap.courseName] ?? "").trim() : courseCode,
+        courseName:
+          bestColMap.courseName !== undefined
+            ? cleanExcelText(row[bestColMap.courseName]) || courseCode
+            : courseCode,
         credits,
         requiresLab,
         classType: normalizeClassType(rawType),
         batch: batch || "AB",
+        status,
         enrolled: bestColMap.enrolled !== undefined ? parseInt(row[bestColMap.enrolled], 10) || 0 : 0,
         maxSeats: bestColMap.maxSeats !== undefined ? parseInt(row[bestColMap.maxSeats], 10) || 0 : 0,
-        program: bestColMap.program !== undefined ? String(row[bestColMap.program] ?? "").trim() : "",
-        note: bestColMap.note !== undefined ? String(row[bestColMap.note] ?? "").trim() : "",
+        program: bestColMap.program !== undefined ? cleanExcelText(row[bestColMap.program]) : "",
+        note: bestColMap.note !== undefined ? cleanExcelText(row[bestColMap.note]) : "",
         sessions: []
       });
     }
 
     if (day && timeRange) {
-      const rawWeeks = bestColMap.weeks !== undefined ? row[bestColMap.weeks] : "";
+      const rawWeeks = bestColMap.weeks !== undefined ? cleanExcelText(row[bestColMap.weeks]) : "";
       const weekSet = parseWeeks(rawWeeks);
       const weeksArr = Array.from(weekSet);
       const { wLo, wHi, wBig } = computeWeekMasks(weeksArr);
-      const room = bestColMap.room !== undefined ? String(row[bestColMap.room] ?? "").trim() : "";
-      const weeksRaw = String(rawWeeks || "1-16").trim();
+      const room = bestColMap.room !== undefined ? cleanExcelText(row[bestColMap.room]) : "";
+      const weeksRaw = rawWeeks || "1-16";
 
       const existingSessions = classMap.get(classId).sessions;
       const isDuplicate = existingSessions.some(
@@ -678,14 +700,127 @@ function parseExcelWorkbook(workbook) {
 }
 
 // ============================================================================
-// 6. GHÉP CẶP LỚP (LT + BT + TN) & THUẬT TOÁN XẾP LỊCH
+// 6. PHÂN TÍCH LỚP TỰ ĐI KÈM (LT ↔ BT), GHÉP CẶP & THUẬT TOÁN XẾP LỊCH
 // ============================================================================
+function analyzeCourseLinks(classes) {
+  const ltList = [];
+  const btList = [];
+  const combinedList = [];
+  const labList = [];
+  const byId = new Map();
+
+  for (const cls of classes) {
+    byId.set(cls.classId, cls);
+    const t = normalizeClassType(cls.classType);
+    if (t === "LT") ltList.push(cls);
+    else if (t === "BT") btList.push(cls);
+    else if (isLabType(t)) labList.push(cls);
+    else combinedList.push(cls);
+  }
+
+  const ltById = new Map(ltList.map((c) => [c.classId, c]));
+  const btById = new Map(btList.map((c) => [c.classId, c]));
+
+  // Phổ biến ở SSH1111 (Triết), SSH1121 (KTCT): BT.linkedId === LT.classId
+  // => chỉ cần đăng ký lớp BT, lớp LT tự động đi kèm
+  const ltChildrenMap = new Map(); // ltId -> BT[]
+  const btParentLTMap = new Map(); // btId -> LT
+
+  for (const bt of btList) {
+    if (bt.linkedId && ltById.has(bt.linkedId)) {
+      const parentLT = ltById.get(bt.linkedId);
+      if (!ltChildrenMap.has(parentLT.classId)) {
+        ltChildrenMap.set(parentLT.classId, []);
+      }
+      ltChildrenMap.get(parentLT.classId).push(bt);
+      btParentLTMap.set(bt.classId, parentLT);
+    }
+  }
+
+  // Trường hợp ngược lại (nếu file ghi LT.linkedId === BT.classId)
+  const btChildrenLTMap = new Map(); // btId -> LT[]
+  const ltParentBTMap = new Map(); // ltId -> BT
+
+  for (const lt of ltList) {
+    if (lt.linkedId && btById.has(lt.linkedId) && !ltChildrenMap.has(lt.classId)) {
+      const parentBT = btById.get(lt.linkedId);
+      if (!btChildrenLTMap.has(parentBT.classId)) {
+        btChildrenLTMap.set(parentBT.classId, []);
+      }
+      btChildrenLTMap.get(parentBT.classId).push(lt);
+      ltParentBTMap.set(lt.classId, parentBT);
+    }
+  }
+
+  for (const arr of ltChildrenMap.values()) {
+    arr.sort((a, b) => a.classId.localeCompare(b.classId));
+  }
+  for (const arr of btChildrenLTMap.values()) {
+    arr.sort((a, b) => a.classId.localeCompare(b.classId));
+  }
+
+  const ltWithChildren = ltList
+    .filter((lt) => ltChildrenMap.has(lt.classId))
+    .sort((a, b) => a.classId.localeCompare(b.classId));
+
+  const btWithChildren = btList
+    .filter((bt) => btChildrenLTMap.has(bt.classId))
+    .sort((a, b) => a.classId.localeCompare(b.classId));
+
+  const standaloneLT = ltList.filter(
+    (lt) => !ltChildrenMap.has(lt.classId) && !ltParentBTMap.has(lt.classId)
+  );
+  const standaloneBT = btList.filter(
+    (bt) => !btParentLTMap.has(bt.classId) && !btChildrenLTMap.has(bt.classId)
+  );
+
+  return {
+    byId,
+    ltList,
+    btList,
+    combinedList,
+    labList,
+    ltChildrenMap,
+    btParentLTMap,
+    btChildrenLTMap,
+    ltParentBTMap,
+    ltWithChildren,
+    btWithChildren,
+    standaloneLT,
+    standaloneBT,
+    hasAutoLinkedLTBT: ltWithChildren.length > 0 || btWithChildren.length > 0
+  };
+}
+
+function getAutoAttachedIdSet(classes) {
+  const autoSet = new Set();
+  const byId = new Map(classes.map((c) => [c.classId, c]));
+  for (const cls of classes) {
+    if (!cls.linkedId || cls.linkedId === cls.classId) continue;
+    const target = byId.get(cls.linkedId);
+    if (!target) continue;
+
+    // Phòng trường hợp 2 lớp trỏ chéo nhau: ưu tiên coi LT là lớp tự đi kèm
+    if (target.linkedId === cls.classId) {
+      const targetIsLT = normalizeClassType(target.classType) === "LT";
+      const clsIsLT = normalizeClassType(cls.classType) === "LT";
+      if (targetIsLT && !clsIsLT) {
+        autoSet.add(target.classId);
+      } else if (targetIsLT === clsIsLT && target.classId < cls.classId) {
+        autoSet.add(target.classId);
+      }
+    } else {
+      autoSet.add(target.classId);
+    }
+  }
+  return autoSet;
+}
+
 function filterCandidatesByProgram(refCls, eligibleCandidates, fullCandidatePool) {
   const refGroup = detectProgramGroup(refCls);
   if (fullCandidatePool.some((c) => detectProgramGroup(c) === refGroup)) {
     return eligibleCandidates.filter((c) => detectProgramGroup(c) === refGroup);
   }
-  // Nếu file Excel không tách riêng hệ cho nhóm lớp kia (VD: ELITECH học chung TN thường)
   if (refGroup !== "TALENT") {
     return eligibleCandidates.filter((c) => !isTalentClass(c));
   }
@@ -716,10 +851,7 @@ function areTwoSessionsCompatible(s1, s2) {
     second.room &&
     first.room.toUpperCase() === second.room.toUpperCase();
 
-  // Khác phòng cần tối thiểu 10 phút di chuyển
   if (!sameRoom && gap < 10) return false;
-
-  // Nghỉ trưa 11:00 (660) – 12:30 (750): không học quá 11:00 nếu có ca 12:30
   if (first.end > 660 && second.start <= 750) return false;
 
   return true;
@@ -757,101 +889,128 @@ function buildCourseBundles(courseEntry, filterValues, blockedSessionsSet) {
   const courseData = state.courseCatalog.get(courseEntry.code);
   if (!courseData) return { bundles: [], reason: "không tìm thấy dữ liệu học phần." };
 
-  const allLT = [];
-  const allBT = [];
-  const allCombined = [];
-  const allLab = [];
-
-  for (const cls of courseData.classes) {
-    const t = normalizeClassType(cls.classType);
-    if (t === "LT") allLT.push(cls);
-    else if (t === "BT") allBT.push(cls);
-    else if (isLabType(t)) allLab.push(cls);
-    else allCombined.push(cls);
-  }
-
+  const links = analyzeCourseLinks(courseData.classes);
   const classFilters = FILTER_REGISTRY.filter((f) => typeof f.classFilter === "function");
-  const eligibleClasses = courseData.classes.filter((cls) => {
-    if (courseEntry.excludedIds.has(cls.classId)) return false;
-    if (!classFilters.every((f) => f.classFilter(cls, filterValues[f.id]))) return false;
-    return classMatchesFreeSessions(cls, blockedSessionsSet);
-  });
-
-  const ltList = [];
-  const btList = [];
-  const combinedList = [];
-  const tnList = [];
-
-  for (const cls of eligibleClasses) {
-    const t = normalizeClassType(cls.classType);
-    if (t === "LT") ltList.push(cls);
-    else if (t === "BT") btList.push(cls);
-    else if (isLabType(t)) tnList.push(cls);
-    else combinedList.push(cls);
-  }
+  const passesGlobalFilters = (cls) =>
+    classFilters.every((f) => f.classFilter(cls, filterValues[f.id])) &&
+    classMatchesFreeSessions(cls, blockedSessionsSet);
 
   // Trường hợp học phần chỉ mở lớp TN/TH độc lập
-  if (allLT.length === 0 && allBT.length === 0 && allCombined.length === 0 && allLab.length > 0) {
+  if (
+    links.ltList.length === 0 &&
+    links.btList.length === 0 &&
+    links.combinedList.length === 0 &&
+    links.labList.length > 0
+  ) {
+    const eligibleLabs = links.labList.filter(
+      (c) => !courseEntry.excludedIds.has(c.classId) && passesGlobalFilters(c)
+    );
     return {
-      bundles: tnList.map((c) => [c]),
-      reason: tnList.length === 0 ? "không còn lớp TN/TH thỏa mãn điều kiện lọc hoặc buổi nghỉ." : ""
+      bundles: eligibleLabs.map((c) => [c]),
+      reason:
+        eligibleLabs.length === 0
+          ? "không còn lớp TN/TH thỏa mãn điều kiện lọc hoặc buổi nghỉ."
+          : ""
     };
   }
 
-  const allLTIdSet = new Set(allLT.map((c) => c.classId));
   const mainBundles = [];
 
-  // Các lớp LT+BT (hoặc dạng ghép sẵn)
-  for (const c of combinedList) {
-    mainBundles.push([c]);
+  // 1) Các lớp LT+BT (hoặc dạng gộp sẵn)
+  for (const c of links.combinedList) {
+    if (!courseEntry.excludedIds.has(c.classId) && passesGlobalFilters(c)) {
+      mainBundles.push([c]);
+    }
   }
 
-  // Các cặp LT + BT riêng
-  if (allLT.length > 0 && allBT.length > 0) {
-    for (const lt of ltList) {
-      const allLinkedBTs = allBT.filter(
-        (bt) => bt.linkedId === lt.classId || lt.linkedId === bt.classId
-      );
-      let candidates;
-      if (allLinkedBTs.length > 0) {
-        candidates = btList.filter(
-          (bt) => bt.linkedId === lt.classId || lt.linkedId === bt.classId
-        );
-      } else {
-        // Tránh ghép nhầm BT đã gắn cứng cho lớp LT khác
-        const availableBTs = btList.filter(
-          (bt) => !bt.linkedId || !allLTIdSet.has(bt.linkedId)
-        );
-        candidates = filterCandidatesByProgram(lt, availableBTs, allBT);
-      }
+  // 2) Cặp tự đi kèm: BT là mã đăng ký, LT cha tự động đi kèm (SSH1111, SSH1121...)
+  let activeAutoBT = 0;
+  let matchedAutoBT = 0;
+  for (const [btId, parentLT] of links.btParentLTMap.entries()) {
+    const bt = links.byId.get(btId);
+    if (courseEntry.excludedIds.has(bt.classId)) continue;
+    activeAutoBT++;
+    if (
+      passesGlobalFilters(bt) &&
+      passesGlobalFilters(parentLT) &&
+      areTwoClassesCompatible(parentLT, bt)
+    ) {
+      mainBundles.push([parentLT, bt]);
+      matchedAutoBT++;
+    }
+  }
+
+  // 3) Trường hợp ngược lại: LT là mã đăng ký, BT tự đi kèm
+  let activeAutoLT = 0;
+  let matchedAutoLT = 0;
+  for (const [ltId, parentBT] of links.ltParentBTMap.entries()) {
+    const lt = links.byId.get(ltId);
+    if (courseEntry.excludedIds.has(lt.classId)) continue;
+    activeAutoLT++;
+    if (
+      passesGlobalFilters(lt) &&
+      passesGlobalFilters(parentBT) &&
+      areTwoClassesCompatible(lt, parentBT)
+    ) {
+      mainBundles.push([lt, parentBT]);
+      matchedAutoLT++;
+    }
+  }
+
+  // 4) Các lớp LT và BT độc lập (không gắn linkedId)
+  const freeLT = links.standaloneLT.filter(
+    (c) => !courseEntry.excludedIds.has(c.classId) && passesGlobalFilters(c)
+  );
+  const freeBT = links.standaloneBT.filter(
+    (c) => !courseEntry.excludedIds.has(c.classId) && passesGlobalFilters(c)
+  );
+
+  if (freeLT.length > 0 && freeBT.length > 0) {
+    for (const lt of freeLT) {
+      const candidates = filterCandidatesByProgram(lt, freeBT, links.standaloneBT);
       for (const bt of candidates) {
         if (areTwoClassesCompatible(lt, bt)) {
           mainBundles.push([lt, bt]);
         }
       }
     }
-  } else if (allCombined.length === 0 && allLT.length > 0) {
-    for (const lt of ltList) mainBundles.push([lt]);
-  } else if (allCombined.length === 0 && allBT.length > 0) {
-    for (const bt of btList) mainBundles.push([bt]);
+  } else if (links.standaloneLT.length > 0 && links.standaloneBT.length === 0) {
+    for (const lt of freeLT) mainBundles.push([lt]);
+  } else if (links.standaloneBT.length > 0 && links.standaloneLT.length === 0) {
+    for (const bt of freeBT) mainBundles.push([bt]);
   }
 
   if (mainBundles.length === 0) {
     let reason = "không còn lớp nào thỏa mãn điều kiện lọc hoặc buổi nghỉ.";
-    if (allLT.length > 0 && allBT.length > 0 && allCombined.length === 0) {
-      if (ltList.length === 0) reason = "không còn lớp LT thỏa mãn điều kiện lọc hoặc buổi nghỉ.";
-      else if (btList.length === 0) reason = "không còn lớp BT thỏa mãn điều kiện lọc hoặc buổi nghỉ.";
-      else reason = "các lớp LT và BT đang chọn bị trùng giờ/nghỉ trưa hoặc không khớp mã lớp kèm.";
+    if (links.btParentLTMap.size > 0 && links.combinedList.length === 0) {
+      if (activeAutoBT === 0) {
+        reason = "bạn chưa chọn lớp BT nào (lớp LT sẽ tự động đi kèm khi chọn lớp BT).";
+      } else if (matchedAutoBT === 0) {
+        reason = "lớp BT đang chọn hoặc lớp LT tự đi kèm vướng điều kiện lọc, buổi nghỉ hoặc trùng giờ.";
+      }
+    } else if (links.ltParentBTMap.size > 0 && links.combinedList.length === 0) {
+      if (activeAutoLT === 0) {
+        reason = "bạn chưa chọn lớp LT nào (lớp BT sẽ tự động đi kèm khi chọn lớp LT).";
+      } else if (matchedAutoLT === 0) {
+        reason = "lớp LT đang chọn hoặc lớp BT tự đi kèm vướng điều kiện lọc, buổi nghỉ hoặc trùng giờ.";
+      }
+    } else if (links.standaloneLT.length > 0 && links.standaloneBT.length > 0) {
+      if (freeLT.length === 0) reason = "không còn lớp LT thỏa mãn điều kiện lọc hoặc buổi nghỉ.";
+      else if (freeBT.length === 0) reason = "không còn lớp BT thỏa mãn điều kiện lọc hoặc buổi nghỉ.";
+      else reason = "các lớp LT và BT đang chọn bị trùng giờ/nghỉ trưa.";
     }
     return { bundles: [], reason };
   }
 
-  const shouldIncludeTN = allLab.length > 0 && courseEntry.includeTN !== false;
+  const shouldIncludeTN = links.labList.length > 0 && courseEntry.includeTN !== false;
   if (!shouldIncludeTN) {
     return { bundles: mainBundles, reason: "" };
   }
 
-  if (tnList.length === 0) {
+  const eligibleTNs = links.labList.filter(
+    (c) => !courseEntry.excludedIds.has(c.classId) && passesGlobalFilters(c)
+  );
+  if (eligibleTNs.length === 0) {
     return {
       bundles: [],
       reason:
@@ -859,27 +1018,28 @@ function buildCourseBundles(courseEntry, filterValues, blockedSessionsSet) {
     };
   }
 
-  const allMainIdSet = new Set([...allLT, ...allBT, ...allCombined].map((c) => c.classId));
+  const allMainIdSet = new Set(
+    [...links.ltList, ...links.btList, ...links.combinedList].map((c) => c.classId)
+  );
   const fullBundles = [];
 
   for (const mainBundle of mainBundles) {
     const mainIds = new Set(mainBundle.map((c) => c.classId));
     const mainLinkedIds = new Set(mainBundle.map((c) => c.linkedId).filter(Boolean));
-    const allLinkedTNs = allLab.filter(
+    const allLinkedTNs = links.labList.filter(
       (tn) => mainIds.has(tn.linkedId) || mainLinkedIds.has(tn.classId)
     );
 
     let tnCandidates;
     if (allLinkedTNs.length > 0) {
-      tnCandidates = tnList.filter(
+      tnCandidates = eligibleTNs.filter(
         (tn) => mainIds.has(tn.linkedId) || mainLinkedIds.has(tn.classId)
       );
     } else {
-      // Không lấy lớp TN đã gắn linkedId sang một lớp LT/BT khác
-      const freeTNs = tnList.filter(
+      const freeTNs = eligibleTNs.filter(
         (tn) => !tn.linkedId || mainIds.has(tn.linkedId) || !allMainIdSet.has(tn.linkedId)
       );
-      tnCandidates = filterCandidatesByProgram(mainBundle[0], freeTNs, allLab);
+      tnCandidates = filterCandidatesByProgram(mainBundle[0], freeTNs, links.labList);
     }
 
     for (const tn of tnCandidates) {
@@ -1002,7 +1162,6 @@ function evaluateSchedule(classes) {
     }
   };
 
-  // Chỉ cảnh báo thí nghiệm nếu phương án chưa chứa lớp TN/TH cho học phần đó
   const courseCodesInSchedule = Array.from(new Set(classes.map((c) => c.courseCode)));
   for (const code of courseCodesInSchedule) {
     const info = state.courseCatalog.get(code);
@@ -1029,6 +1188,12 @@ function evaluateSchedule(classes) {
 
   for (const cls of classes) {
     const courseTag = `${cls.courseCode} – ${cls.courseName}`;
+    if (isClosedRegistrationStatus(cls.status)) {
+      pushWarning(
+        `closed-${cls.classId}`,
+        `Lớp ${cls.classId} (${courseTag}) đang ở trạng thái "${cls.status}".`
+      );
+    }
     if (cls.note) {
       pushWarning(
         `note-${cls.classId}`,
@@ -1207,6 +1372,9 @@ function generateAllSchedules(silent = false) {
     .map((entry) => {
       const { bundles, reason } = buildCourseBundles(entry, filterValues, blockedSessionsSet);
       bundles.sort((b1, b2) => {
+        const closed1 = b1.reduce((acc, c) => acc + (isClosedRegistrationStatus(c.status) ? 1 : 0), 0);
+        const closed2 = b2.reduce((acc, c) => acc + (isClosedRegistrationStatus(c.status) ? 1 : 0), 0);
+        if (closed1 !== closed2) return closed1 - closed2;
         const note1 = b1.reduce((acc, c) => acc + (c.note ? 1 : 0), 0);
         const note2 = b2.reduce((acc, c) => acc + (c.note ? 1 : 0), 0);
         return note1 - note2;
@@ -1388,10 +1556,19 @@ function indexClassesToCatalog(classes, meta) {
   state.courseCatalog.clear();
 
   for (const cls of classes) {
-    // Chuẩn hóa lại loại lớp & bitmask tuần (hỗ trợ cả dữ liệu cũ đã lưu trong IndexedDB)
+    // Làm sạch lại các giá trị "NULL" cũ (nếu dữ liệu đang nằm sẵn trong IndexedDB)
+    cls.classId = cleanExcelText(cls.classId);
+    cls.linkedId = cleanExcelText(cls.linkedId);
+    if (cls.linkedId === cls.classId) cls.linkedId = "";
+    cls.program = cleanExcelText(cls.program);
+    cls.note = cleanExcelText(cls.note);
+    cls.status = cleanExcelText(cls.status);
     cls.classType = normalizeClassType(cls.classType);
+
     if (Array.isArray(cls.sessions)) {
       for (const s of cls.sessions) {
+        s.room = cleanExcelText(s.room);
+        s.building = extractBuilding(s.room);
         if (s.wLo === undefined) {
           const { wLo, wHi, wBig } = computeWeekMasks(s.weeks);
           s.wLo = wLo;
@@ -1435,19 +1612,62 @@ function indexClassesToCatalog(classes, meta) {
   renderCourseList();
 }
 
-function summarizeCourseClassGroups(info, entry) {
-  const groups = new Map();
-  for (const cls of info.classes) {
-    const t = normalizeClassType(cls.classType);
-    if (!groups.has(t)) groups.set(t, { total: 0, selected: 0 });
-    const g = groups.get(t);
-    g.total++;
-    if (!entry.excludedIds.has(cls.classId)) g.selected++;
+function summarizeCourseMeta(info, entry) {
+  const links = analyzeCourseLinks(info.classes);
+  const parts = [];
+  let isMissingRequired = false;
+
+  if (links.ltWithChildren.length > 0) {
+    const totalBT = links.btParentLTMap.size;
+    let selBT = 0;
+    for (const btId of links.btParentLTMap.keys()) {
+      if (!entry.excludedIds.has(btId)) selBT++;
+    }
+    if (selBT === 0) isMissingRequired = true;
+    parts.push(`${selBT}/${totalBT} BT (kèm LT)`);
   }
-  const orderedKeys = Array.from(groups.keys()).sort(
+
+  if (links.btWithChildren.length > 0) {
+    const totalLT = links.ltParentBTMap.size;
+    let selLT = 0;
+    for (const ltId of links.ltParentBTMap.keys()) {
+      if (!entry.excludedIds.has(ltId)) selLT++;
+    }
+    if (selLT === 0) isMissingRequired = true;
+    parts.push(`${selLT}/${totalLT} LT (kèm BT)`);
+  }
+
+  const flatGroups = new Map();
+  const pushFlat = (list) => {
+    for (const c of list) {
+      const t = normalizeClassType(c.classType);
+      if (!flatGroups.has(t)) flatGroups.set(t, { total: 0, selected: 0 });
+      const g = flatGroups.get(t);
+      g.total++;
+      if (!entry.excludedIds.has(c.classId)) g.selected++;
+    }
+  };
+  pushFlat(links.standaloneLT);
+  pushFlat(links.standaloneBT);
+  pushFlat(links.combinedList);
+  pushFlat(links.labList);
+
+  const hasNonLab = info.classes.some((c) => !isLabType(c.classType));
+  const includeTN = entry.includeTN !== false;
+  const orderedFlatTypes = Array.from(flatGroups.keys()).sort(
     (a, b) => getClassTypeOrder(a) - getClassTypeOrder(b) || a.localeCompare(b)
   );
-  return orderedKeys.map((type) => ({ type, ...groups.get(type) }));
+  for (const type of orderedFlatTypes) {
+    const g = flatGroups.get(type);
+    if (isLabType(type) && hasNonLab && !includeTN) {
+      parts.push(`Tắt ${type}`);
+    } else {
+      if (g.selected === 0) isMissingRequired = true;
+      parts.push(`${g.selected}/${g.total} ${type}`);
+    }
+  }
+
+  return { parts, isMissingRequired, hasAutoLinkedLTBT: links.hasAutoLinkedLTBT };
 }
 
 function renderCourseList() {
@@ -1478,18 +1698,8 @@ function renderCourseList() {
     const card = document.createElement("div");
     card.className = `course-item ${entry.enabled ? "" : "unchecked"}`;
 
-    const hasNonLab = info.classes.some((c) => !isLabType(c.classType));
     const includeTN = entry.includeTN !== false;
-    const groupStats = summarizeCourseClassGroups(info, entry);
-
-    let isMissingRequiredGroup = false;
-    const metaParts = groupStats.map((g) => {
-      if (isLabType(g.type) && hasNonLab && !includeTN) {
-        return `Tắt ${g.type}`;
-      }
-      if (g.selected === 0) isMissingRequiredGroup = true;
-      return `${g.selected}/${g.total} ${g.type}`;
-    });
+    const { parts, isMissingRequired, hasAutoLinkedLTBT } = summarizeCourseMeta(info, entry);
 
     const labTag = info.hasLabClasses
       ? includeTN
@@ -1499,12 +1709,16 @@ function renderCourseList() {
       ? `<span class="lab-badge">Có TN</span>`
       : "";
 
+    const linkedTag = hasAutoLinkedLTBT
+      ? `<span class="lab-badge lab-badge-linked">Tự kèm LT</span>`
+      : "";
+
     card.innerHTML = `
       <div class="course-item-main">
         <input type="checkbox" ${entry.enabled ? "checked" : ""} data-toggle-course="${escapeHtml(entry.code)}" />
         <div>
-          <div><span class="course-code">${escapeHtml(info.code)}</span> <span class="course-name">${escapeHtml(info.name)}</span>${labTag}</div>
-          <div class="course-meta ${isMissingRequiredGroup ? "warn-text" : ""}">${info.credits} TC · ${metaParts.join(" · ")}</div>
+          <div><span class="course-code">${escapeHtml(info.code)}</span> <span class="course-name">${escapeHtml(info.name)}</span>${labTag}${linkedTag}</div>
+          <div class="course-meta ${isMissingRequired ? "warn-text" : ""}">${info.credits} TC · ${parts.join(" · ")}</div>
         </div>
       </div>
       <div class="course-actions">
@@ -1568,6 +1782,7 @@ function renderCurrentSchedule() {
   tableCard.classList.remove("hidden");
 
   const schedule = state.displayedSchedules[state.currentIndex];
+  const autoAttachedIds = getAutoAttachedIdSet(schedule.classes);
   const viewMode = document.getElementById("resultModeSelect").value;
 
   const variantHintEl = document.getElementById("sameTimeVariantHint");
@@ -1655,6 +1870,7 @@ function renderCurrentSchedule() {
       );
 
       const isLab = isLabType(s.cls.classType);
+      const isAuto = autoAttachedIds.has(s.cls.classId);
       const block = document.createElement("div");
       block.className = `tt-block ${isLab ? "tt-block-lab" : ""} ${s.parity !== "BOTH" ? "alt-week" : ""}`.trim();
       block.style.top = `${(s.start - START_MIN) * PX_PER_MIN + 1}px`;
@@ -1671,11 +1887,20 @@ function renderCurrentSchedule() {
         block.style.right = "3px";
       }
 
+      let idDesc = `Mã lớp: #${s.cls.classId}`;
+      if (isAuto) idDesc += " (tự đi kèm — không cần nhập mã ĐK)";
+      else if (s.cls.linkedId && autoAttachedIds.has(s.cls.linkedId)) {
+        idDesc += ` (chỉ cần ĐK mã này, tự kèm ${s.cls.linkedId})`;
+      } else if (s.cls.linkedId) {
+        idDesc += ` (kèm ${s.cls.linkedId})`;
+      }
+
       block.title = [
         `${s.cls.courseCode} – ${s.cls.courseName} (${s.cls.classType})`,
-        `Mã lớp: #${s.cls.classId}${s.cls.linkedId ? ` (kèm ${s.cls.linkedId})` : ""}`,
+        idDesc,
         `Thời gian: Thứ ${s.day}, ${formatMinutes(s.start)}–${formatMinutes(s.end)}`,
         `Phòng: ${s.room || "Chưa rõ"} · Tuần: ${s.weeksRaw}`,
+        s.cls.status ? `Trạng thái: ${s.cls.status}` : "",
         s.cls.note ? `Ghi chú: ${s.cls.note}` : ""
       ]
         .filter(Boolean)
@@ -1691,7 +1916,7 @@ function renderCurrentSchedule() {
       block.innerHTML = `
         <div>
           <div class="tt-block-top">${escapeHtml(s.cls.courseCode)} (${escapeHtml(s.cls.classType)})${parityBadge}</div>
-          <div class="tt-block-code">#${escapeHtml(s.cls.classId)} · ${escapeHtml(s.room || "Chưa rõ phòng")}</div>
+          <div class="tt-block-code">#${escapeHtml(s.cls.classId)}${isAuto ? " · tự kèm" : ""} · ${escapeHtml(s.room || "Chưa rõ phòng")}</div>
         </div>
         <div class="tt-block-meta">${formatMinutes(s.start)}–${formatMinutes(s.end)} · T:${escapeHtml(s.weeksRaw)}</div>
       `;
@@ -1714,6 +1939,8 @@ function renderCurrentSchedule() {
   const tbody = document.getElementById("selectedClassesBody");
   tbody.innerHTML = sortedClasses
     .map((cls) => {
+      const isAuto = autoAttachedIds.has(cls.classId);
+      const isClosed = isClosedRegistrationStatus(cls.status);
       const schedStr = cls.sessions
         .map(
           (s) =>
@@ -1721,10 +1948,15 @@ function renderCurrentSchedule() {
         )
         .join("<br/>");
       const weeksStr = cls.sessions.map((s) => escapeHtml(s.weeksRaw)).join("; ");
-      const extraInfo = [cls.program, cls.note].filter(Boolean).map(escapeHtml).join(" · ") || "—";
+      const extraParts = [cls.program, cls.note].filter(Boolean).map(escapeHtml);
+      if (isClosed) extraParts.unshift(`<span class="tag tag-closed">${escapeHtml(cls.status)}</span>`);
+      const extraInfo = extraParts.length > 0 ? extraParts.join(" · ") : "—";
+      const idCell = isAuto
+        ? `<strong>${escapeHtml(cls.classId)}</strong> <span class="tag tag-auto-linked">Tự kèm</span>`
+        : `<strong>${escapeHtml(cls.classId)}</strong>`;
       return `
         <tr>
-          <td><strong>${escapeHtml(cls.classId)}</strong></td>
+          <td>${idCell}</td>
           <td>${escapeHtml(cls.linkedId || "—")}</td>
           <td>${escapeHtml(cls.courseCode)}</td>
           <td>${escapeHtml(cls.courseName)}</td>
@@ -2104,21 +2336,36 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   document.getElementById("weekViewSelect").addEventListener("change", renderCurrentSchedule);
 
+  // Copy chỉ các mã lớp cần đăng ký (tự bỏ qua lớp LT/BT tự đi kèm)
   document.getElementById("btnCopyCodes").addEventListener("click", async () => {
     const sched = state.displayedSchedules[state.currentIndex];
     if (!sched) return;
-    const codes = sched.classes.map((c) => c.classId).join(" ");
-    await navigator.clipboard.writeText(codes);
+    const autoAttached = getAutoAttachedIdSet(sched.classes);
+    const regCodes = sched.classes
+      .filter((c) => !autoAttached.has(c.classId))
+      .map((c) => c.classId);
+    await navigator.clipboard.writeText(regCodes.join(" "));
     const btn = document.getElementById("btnCopyCodes");
-    btn.textContent = "Đã copy!";
-    setTimeout(() => (btn.textContent = "Copy mã lớp"), 1500);
+    const omittedCount = autoAttached.size;
+    btn.textContent = omittedCount > 0 ? `Đã copy ${regCodes.length} mã ĐK!` : "Đã copy!";
+    btn.title =
+      omittedCount > 0
+        ? `Đã bỏ qua ${omittedCount} mã lớp tự đi kèm: ${Array.from(autoAttached).join(", ")}`
+        : "";
+    setTimeout(() => {
+      btn.textContent = "Copy mã lớp";
+    }, 2000);
   });
 
   document.getElementById("btnSaveFavorite").addEventListener("click", () => {
     const sched = state.displayedSchedules[state.currentIndex];
     if (!sched) return;
+    const autoAttached = getAutoAttachedIdSet(sched.classes);
+    const displayIds = sched.classes
+      .filter((c) => !autoAttached.has(c.classId))
+      .map((c) => c.classId);
     state.favorites.push({
-      ids: sched.classes.map((c) => c.classId),
+      ids: displayIds,
       schedule: sched
     });
     localStorage.setItem(STORAGE_KEYS.FAVORITES, JSON.stringify(state.favorites));
@@ -2165,7 +2412,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderStatsTable(e.target.value)
   );
 
-  // Modal Chọn lớp (tách nhóm LT / BT / LT+BT / TN + bật/tắt ghép TN)
+  // Modal Chọn lớp (hỗ trợ cả cây lồng LT ← BT & bảng nhóm phẳng)
   const classModal = document.getElementById("classFilterModal");
   document.getElementById("btnCloseClassFilter").addEventListener("click", () => {
     classModal.close();
@@ -2192,18 +2439,101 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderClassFilterModalRows();
   });
 
-  document.getElementById("classFilterModalBody").addEventListener("click", (e) => {
+  const classModalBody = document.getElementById("classFilterModalBody");
+
+  // Sự kiện change dành riêng cho checkbox lồng cha–con (tránh double-toggle trong <label>)
+  classModalBody.addEventListener("change", (e) => {
     const code = state.activeFilterCourseCode;
     const info = state.courseCatalog.get(code);
     const entry = state.selectedCourses.find((c) => c.code === code);
     if (!info || !entry) return;
 
-    // Nút chọn/bỏ nhanh cả một nhóm (LT / BT / LT+BT / TN)
+    const links = analyzeCourseLinks(info.classes);
+
+    if (e.target.matches("input[data-check-parent]")) {
+      const parentId = e.target.dataset.checkParent;
+      const dir = e.target.dataset.parentDir;
+      const children =
+        dir === "bt-to-lt"
+          ? links.ltChildrenMap.get(parentId) || []
+          : links.btChildrenLTMap.get(parentId) || [];
+      const shouldSelect = e.target.checked;
+
+      if (shouldSelect) {
+        entry.excludedIds.delete(parentId);
+        for (const ch of children) entry.excludedIds.delete(ch.classId);
+      } else {
+        entry.excludedIds.add(parentId);
+        for (const ch of children) entry.excludedIds.add(ch.classId);
+      }
+      renderClassFilterModalRows();
+      return;
+    }
+
+    if (e.target.matches("input[data-check-child]")) {
+      const childId = e.target.dataset.checkChild;
+      const parentId = e.target.dataset.parentId;
+      const dir = e.target.dataset.parentDir;
+      const children =
+        dir === "bt-to-lt"
+          ? links.ltChildrenMap.get(parentId) || []
+          : links.btChildrenLTMap.get(parentId) || [];
+
+      if (e.target.checked) {
+        entry.excludedIds.delete(childId);
+        entry.excludedIds.delete(parentId); // Tự bật lớp LT/BT đi kèm
+      } else {
+        entry.excludedIds.add(childId);
+        const anyChildRemaining = children.some((ch) => !entry.excludedIds.has(ch.classId));
+        if (!anyChildRemaining) {
+          entry.excludedIds.add(parentId);
+        }
+      }
+      renderClassFilterModalRows();
+    }
+  });
+
+  // Sự kiện click cho nút Chọn/Bỏ nhóm & các dòng bảng phẳng
+  classModalBody.addEventListener("click", (e) => {
+    const code = state.activeFilterCourseCode;
+    const info = state.courseCatalog.get(code);
+    const entry = state.selectedCourses.find((c) => c.code === code);
+    if (!info || !entry) return;
+
+    const linkedGroupBtn = e.target.closest("[data-linked-group-action]");
+    if (linkedGroupBtn) {
+      const action = linkedGroupBtn.dataset.linkedGroupAction;
+      const dir = linkedGroupBtn.dataset.linkedDir;
+      const links = analyzeCourseLinks(info.classes);
+      const parents = dir === "bt-to-lt" ? links.ltWithChildren : links.btWithChildren;
+      const childrenMap = dir === "bt-to-lt" ? links.ltChildrenMap : links.btChildrenLTMap;
+
+      for (const p of parents) {
+        const chs = childrenMap.get(p.classId) || [];
+        if (action === "select") {
+          entry.excludedIds.delete(p.classId);
+          for (const ch of chs) entry.excludedIds.delete(ch.classId);
+        } else {
+          entry.excludedIds.add(p.classId);
+          for (const ch of chs) entry.excludedIds.add(ch.classId);
+        }
+      }
+      renderClassFilterModalRows();
+      return;
+    }
+
     const groupSelectBtn = e.target.closest("[data-group-action]");
     if (groupSelectBtn) {
       const action = groupSelectBtn.dataset.groupAction;
       const targetType = groupSelectBtn.dataset.groupType;
-      for (const cls of info.classes) {
+      const links = analyzeCourseLinks(info.classes);
+      const flatPool = [
+        ...links.standaloneLT,
+        ...links.standaloneBT,
+        ...links.combinedList,
+        ...links.labList
+      ];
+      for (const cls of flatPool) {
         if (normalizeClassType(cls.classType) !== targetType) continue;
         if (action === "select") entry.excludedIds.delete(cls.classId);
         else entry.excludedIds.add(cls.classId);
@@ -2259,6 +2589,136 @@ function getGroupLabel(type) {
   return `Nhóm ${type}`;
 }
 
+function formatClassScheduleLine(cls) {
+  return cls.sessions
+    .map(
+      (s) =>
+        `T${s.day} (${formatMinutes(s.start)}–${formatMinutes(s.end)}) · ${escapeHtml(s.room || "Chưa rõ phòng")}`
+    )
+    .join(", ");
+}
+
+function buildLinkedTreeSectionHTML(parents, childrenMap, dir, entry) {
+  const isBTtoLT = dir === "bt-to-lt";
+  const sectionTitle = isBTtoLT
+    ? "Lớp Bài tập (BT) tự đi kèm Lý thuyết (LT)"
+    : "Lớp Lý thuyết (LT) tự đi kèm Bài tập (BT)";
+  const sectionHint = isBTtoLT
+    ? "Chỉ cần chọn mã lớp BT để đăng ký, lớp LT tương ứng sẽ tự động đi kèm."
+    : "Chỉ cần chọn mã lớp LT để đăng ký, lớp BT tương ứng sẽ tự động đi kèm.";
+
+  let totalChildren = 0;
+  let selectedChildren = 0;
+  for (const p of parents) {
+    const chs = childrenMap.get(p.classId) || [];
+    totalChildren += chs.length;
+    selectedChildren += chs.filter((c) => !entry.excludedIds.has(c.classId)).length;
+  }
+
+  const rows = [
+    `
+      <tr class="class-group-row">
+        <td colspan="7">
+          <div class="class-group-head">
+            <span>
+              <strong>${sectionTitle}</strong>
+              — Đang chọn ${selectedChildren} / ${totalChildren} ${isBTtoLT ? "lớp BT" : "lớp LT"} (${parents.length} cụm ${isBTtoLT ? "LT" : "BT"})
+              <div class="class-group-sub">${sectionHint}</div>
+            </span>
+            <span class="class-group-actions">
+              <button type="button" class="btn btn-outline btn-sm" data-linked-group-action="select" data-linked-dir="${dir}">Chọn nhóm</button>
+              <button type="button" class="btn btn-outline btn-sm" data-linked-group-action="deselect" data-linked-dir="${dir}">Bỏ nhóm</button>
+            </span>
+          </div>
+        </td>
+      </tr>
+    `
+  ];
+
+  const cardsHtml = parents
+    .map((parent) => {
+      const chs = childrenMap.get(parent.classId) || [];
+      const selCount = chs.filter((c) => !entry.excludedIds.has(c.classId)).length;
+      const allChecked = selCount === chs.length && chs.length > 0;
+      const isIndeterminate = selCount > 0 && selCount < chs.length;
+      const parentChecked = selCount > 0;
+      const parentWeeks = parent.sessions.map((s) => escapeHtml(s.weeksRaw)).join("; ");
+      const parentMeta = [parent.note, formatClassScheduleLine(parent), `Tuần: ${parentWeeks}`]
+        .filter(Boolean)
+        .join(" · ");
+      const parentStatusPill = isClosedRegistrationStatus(parent.status)
+        ? `<span class="tag tag-closed">${escapeHtml(parent.status)}</span>`
+        : "";
+
+      const childCards = chs
+        .map((ch) => {
+          const isChChecked = !entry.excludedIds.has(ch.classId);
+          const chWeeks = ch.sessions.map((s) => escapeHtml(s.weeksRaw)).join("; ");
+          const chStatusPill = isClosedRegistrationStatus(ch.status)
+            ? `<span class="tag tag-closed">${escapeHtml(ch.status)}</span>`
+            : "";
+          return `
+            <label class="linked-child-card ${isChChecked ? "" : "is-excluded"}">
+              <input
+                type="checkbox"
+                data-check-child="${escapeHtml(ch.classId)}"
+                data-parent-id="${escapeHtml(parent.classId)}"
+                data-parent-dir="${dir}"
+                ${isChChecked ? "checked" : ""}
+              />
+              <div class="linked-child-info">
+                <div class="linked-child-title">
+                  <strong>${escapeHtml(ch.classId)}</strong> · ${escapeHtml(ch.classType)}
+                  ${chStatusPill}
+                </div>
+                <div class="linked-child-meta">${escapeHtml(ch.note || "")}</div>
+                <div class="linked-child-sched">${formatClassScheduleLine(ch)}</div>
+                <div class="linked-child-meta">Tuần: ${chWeeks} · ${ch.enrolled}/${ch.maxSeats || "?"}</div>
+              </div>
+            </label>
+          `;
+        })
+        .join("");
+
+      return `
+        <div class="linked-pair-card ${parentChecked ? "" : "is-excluded"}">
+          <label class="linked-parent-row">
+            <input
+              type="checkbox"
+              data-check-parent="${escapeHtml(parent.classId)}"
+              data-parent-dir="${dir}"
+              ${allChecked || parentChecked ? "checked" : ""}
+              data-indeterminate="${isIndeterminate ? "true" : "false"}"
+            />
+            <div class="linked-parent-info">
+              <div class="linked-parent-title">
+                <strong>${escapeHtml(parent.classId)}</strong> · Loại lớp: ${escapeHtml(parent.classType)}
+                <span class="tag tag-auto-linked">Tự kèm khi ĐK ${isBTtoLT ? "BT" : "LT"}</span>
+                ${parentStatusPill}
+                <span class="linked-parent-count">(${selCount}/${chs.length} lớp ${isBTtoLT ? "BT" : "LT"})</span>
+              </div>
+              <div class="linked-parent-meta">${parentMeta}</div>
+            </div>
+          </label>
+          <div class="linked-children-grid">
+            ${childCards}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  rows.push(`
+    <tr class="class-linked-tree-row">
+      <td colspan="7">
+        <div class="linked-tree-list">${cardsHtml}</div>
+      </td>
+    </tr>
+  `);
+
+  return rows.join("");
+}
+
 function renderClassFilterModalRows() {
   const code = state.activeFilterCourseCode;
   const info = state.courseCatalog.get(code);
@@ -2268,23 +2728,11 @@ function renderClassFilterModalRows() {
   const tbody = document.getElementById("classFilterModalBody");
   const summaryEl = document.getElementById("classFilterSummaryText");
   const tnBar = ensureClassFilterTNBar();
+  const links = analyzeCourseLinks(info.classes);
 
-  const groupedMap = new Map();
-  let hasNonLab = false;
-  for (const cls of info.classes) {
-    const t = normalizeClassType(cls.classType);
-    if (!isLabType(t)) hasNonLab = true;
-    if (!groupedMap.has(t)) groupedMap.set(t, []);
-    groupedMap.get(t).push(cls);
-  }
-
-  const orderedTypes = Array.from(groupedMap.keys()).sort(
-    (a, b) => getClassTypeOrder(a) - getClassTypeOrder(b) || a.localeCompare(b)
-  );
-
+  const hasNonLab = info.classes.some((c) => !isLabType(c.classType));
   const includeTN = entry.includeTN !== false;
 
-  // Thanh bật/tắt ghép lớp TN riêng cho từng môn
   if (info.hasLabClasses && hasNonLab) {
     tnBar.classList.remove("hidden");
     tnBar.innerHTML = `
@@ -2306,20 +2754,43 @@ function renderClassFilterModalRows() {
     tnBar.innerHTML = "";
   }
 
-  // Tóm tắt theo từng nhóm thay vì cộng gộp phẳng
-  const summaryParts = orderedTypes.map((type) => {
-    const list = groupedMap.get(type);
-    const sel = list.filter((c) => !entry.excludedIds.has(c.classId)).length;
-    if (isLabType(type) && hasNonLab && !includeTN) {
-      return `${type}: đang tắt ghép`;
-    }
-    return `${type}: ${sel}/${list.length}`;
-  });
-  summaryEl.textContent = `Đang chọn — ${summaryParts.join(" · ")}`;
+  const { parts } = summarizeCourseMeta(info, entry);
+  summaryEl.textContent = `Đang chọn — ${parts.join(" · ")}`;
 
   const htmlRows = [];
+
+  // 1) Cây lồng cha–con cho các lớp tự đi kèm (VD: SSH1111, SSH1121)
+  if (links.ltWithChildren.length > 0) {
+    htmlRows.push(
+      buildLinkedTreeSectionHTML(links.ltWithChildren, links.ltChildrenMap, "bt-to-lt", entry)
+    );
+  }
+  if (links.btWithChildren.length > 0) {
+    htmlRows.push(
+      buildLinkedTreeSectionHTML(links.btWithChildren, links.btChildrenLTMap, "lt-to-bt", entry)
+    );
+  }
+
+  // 2) Các lớp còn lại (LT+BT, TN, TH hoặc LT/BT không có linkedId)
+  const flatGroupedMap = new Map();
+  const pushFlat = (list) => {
+    for (const cls of list) {
+      const t = normalizeClassType(cls.classType);
+      if (!flatGroupedMap.has(t)) flatGroupedMap.set(t, []);
+      flatGroupedMap.get(t).push(cls);
+    }
+  };
+  pushFlat(links.standaloneLT);
+  pushFlat(links.standaloneBT);
+  pushFlat(links.combinedList);
+  pushFlat(links.labList);
+
+  const orderedTypes = Array.from(flatGroupedMap.keys()).sort(
+    (a, b) => getClassTypeOrder(a) - getClassTypeOrder(b) || a.localeCompare(b)
+  );
+
   for (const type of orderedTypes) {
-    const list = groupedMap.get(type);
+    const list = flatGroupedMap.get(type);
     const selCount = list.filter((c) => !entry.excludedIds.has(c.classId)).length;
     const isGroupDisabled = isLabType(type) && hasNonLab && !includeTN;
 
@@ -2349,6 +2820,9 @@ function renderClassFilterModalRows() {
         )
         .join(", ");
       const weeksStr = cls.sessions.map((s) => escapeHtml(s.weeksRaw)).join("; ");
+      const statusBadge = isClosedRegistrationStatus(cls.status)
+        ? `<span class="tag tag-closed">${escapeHtml(cls.status)}</span> `
+        : "";
 
       htmlRows.push(`
         <tr class="class-select-row ${isChecked && !isGroupDisabled ? "" : "row-excluded"}" data-row-cid="${escapeHtml(cls.classId)}">
@@ -2360,13 +2834,18 @@ function renderClassFilterModalRows() {
           <td>${schedStr}</td>
           <td>${weeksStr}</td>
           <td>${cls.enrolled}/${cls.maxSeats || "?"}</td>
-          <td>${escapeHtml(cls.note || "—")}</td>
+          <td>${statusBadge}${escapeHtml(cls.note || (statusBadge ? "" : "—"))}</td>
         </tr>
       `);
     }
   }
 
   tbody.innerHTML = htmlRows.join("");
+
+  // Áp dụng trạng thái indeterminate cho checkbox LT cha khi chỉ chọn 1 phần BT con
+  tbody.querySelectorAll('input[data-indeterminate="true"]').forEach((el) => {
+    el.indeterminate = true;
+  });
 }
 
 function openClassFilterModal(courseCode) {
