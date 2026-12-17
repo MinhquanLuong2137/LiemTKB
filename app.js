@@ -3,7 +3,9 @@
  * - Giao diện mở đầu (Onboarding) khi chưa có dữ liệu / chưa xếp lịch
  * - Workspace toàn màn hình (không sidebar) + Cửa sổ Cài đặt & Bộ lọc
  * - Hỗ trợ tìm học phần theo tên/mã có gợi ý tự động & nhập mã hàng loạt
- * - Lọc loại bỏ lớp khóa Kxx, chọn/bỏ chọn lớp 1 chạm
+ * - Hỗ trợ ghép lớp TN (Thí nghiệm) theo từng môn, tách nhóm LT / BT / LT+BT / TN
+ * - Không ghép chéo Tài năng ↔ CT Chuẩn, tôn trọng mã lớp kèm (linkedId)
+ * - Lọc loại bỏ lớp khóa Kxx, chọn/bỏ chọn theo từng nhóm hoặc 1 chạm
  */
 
 const STORAGE_KEYS = {
@@ -181,6 +183,7 @@ const state = {
   uniqueTimeCount: 0,
   displayedSchedules: [],
   isSearchCapped: false,
+  emptyReason: "",
   currentIndex: 0,
   favorites: [],
   activeFilterCourseCode: null,
@@ -271,8 +274,17 @@ function showWorkspaceView() {
 }
 
 // ============================================================================
-// 4. TIỆN ÍCH CHUẨN HÓA DỮ LIỆU EXCEL & TÌM KIẾM TIẾNG VIỆT
+// 4. TIỆN ÍCH CHUẨN HÓA DỮ LIỆU EXCEL, BITMASK TUẦN & TÌM KIẾM TIẾNG VIỆT
 // ============================================================================
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&" + "amp;")
+    .replace(/</g, "&" + "lt;")
+    .replace(/>/g, "&" + "gt;")
+    .replace(/"/g, "&" + "quot;")
+    .replace(/'/g, "&" + "#39;");
+}
+
 function normalizeSearchText(str) {
   return String(str || "")
     .trim()
@@ -284,6 +296,45 @@ function normalizeSearchText(str) {
 
 function normalizeHeader(str) {
   return normalizeSearchText(str).replace(/[^a-z0-9]/g, "");
+}
+
+function normalizeClassType(rawType) {
+  const cleaned = String(rawType || "").trim().toUpperCase().replace(/\s+/g, "");
+  if (!cleaned) return "LT+BT";
+  if (
+    cleaned === "TN" ||
+    cleaned === "TNH" ||
+    cleaned.includes("THINGHIEM") ||
+    cleaned.includes("THÍNGHIỆM")
+  ) {
+    return "TN";
+  }
+  if (
+    cleaned === "TH" ||
+    cleaned.includes("THUCHANH") ||
+    cleaned.includes("THỰCHÀNH")
+  ) {
+    return "TH";
+  }
+  if (cleaned === "LT+BT" || cleaned === "BT+LT") return "LT+BT";
+  if (cleaned === "LT") return "LT";
+  if (cleaned === "BT") return "BT";
+  return cleaned;
+}
+
+function isLabType(classType) {
+  const t = normalizeClassType(classType);
+  return t === "TN" || t === "TH";
+}
+
+function getClassTypeOrder(classType) {
+  const t = normalizeClassType(classType);
+  if (t === "LT") return 1;
+  if (t === "BT") return 2;
+  if (t === "LT+BT") return 3;
+  if (t === "TN") return 4;
+  if (t === "TH") return 5;
+  return 6;
 }
 
 function parseCohortNumbers(rawVal) {
@@ -378,6 +429,33 @@ function parseWeeks(rawWeeks) {
   return weeks;
 }
 
+function computeWeekMasks(weeksArr) {
+  let wLo = 0;
+  let wHi = 0;
+  let wBig = false;
+  if (Array.isArray(weeksArr)) {
+    for (let i = 0; i < weeksArr.length; i++) {
+      const w = Number(weeksArr[i]);
+      if (Number.isInteger(w) && w >= 0) {
+        if (w < 32) wLo |= 1 << w;
+        else if (w < 64) wHi |= 1 << (w - 32);
+        else wBig = true;
+      }
+    }
+  }
+  return { wLo, wHi, wBig };
+}
+
+function sessionsHaveWeekOverlap(s1, s2) {
+  if (s1.wLo !== undefined && s2.wLo !== undefined && !s1.wBig && !s2.wBig) {
+    return (s1.wLo & s2.wLo) !== 0 || (s1.wHi & s2.wHi) !== 0;
+  }
+  for (let i = 0; i < s1.weeks.length; i++) {
+    if (s2.weeks.includes(s1.weeks[i])) return true;
+  }
+  return false;
+}
+
 function classifyWeekParity(weekSet) {
   let hasEven = false;
   let hasOdd = false;
@@ -388,13 +466,6 @@ function classifyWeekParity(weekSet) {
   if (hasEven && !hasOdd) return "EVEN";
   if (hasOdd && !hasEven) return "ODD";
   return "BOTH";
-}
-
-function hasWeekOverlap(setA, setB) {
-  for (const w of setA) {
-    if (setB.has(w)) return true;
-  }
-  return false;
 }
 
 function detectLabFromMetadata(rawCreditStr, rawNeedLabStr) {
@@ -533,7 +604,7 @@ function parseExcelWorkbook(workbook) {
       const rawNeedLab = bestColMap.needLab !== undefined ? String(row[bestColMap.needLab] ?? "") : "";
       const requiresLab = detectLabFromMetadata(rawCredit, rawNeedLab);
 
-      const rawType = bestColMap.classType !== undefined ? String(row[bestColMap.classType] ?? "").trim().toUpperCase() : "LT+BT";
+      const rawType = bestColMap.classType !== undefined ? row[bestColMap.classType] : "LT+BT";
       const linkedId = bestColMap.linkedId !== undefined ? String(row[bestColMap.linkedId] ?? "").trim() : "";
       const batch = bestColMap.batch !== undefined ? String(row[bestColMap.batch] ?? "").trim().toUpperCase() : "AB";
 
@@ -544,7 +615,7 @@ function parseExcelWorkbook(workbook) {
         courseName: bestColMap.courseName !== undefined ? String(row[bestColMap.courseName] ?? "").trim() : courseCode,
         credits,
         requiresLab,
-        classType: rawType || "LT+BT",
+        classType: normalizeClassType(rawType),
         batch: batch || "AB",
         enrolled: bestColMap.enrolled !== undefined ? parseInt(row[bestColMap.enrolled], 10) || 0 : 0,
         maxSeats: bestColMap.maxSeats !== undefined ? parseInt(row[bestColMap.maxSeats], 10) || 0 : 0,
@@ -557,6 +628,8 @@ function parseExcelWorkbook(workbook) {
     if (day && timeRange) {
       const rawWeeks = bestColMap.weeks !== undefined ? row[bestColMap.weeks] : "";
       const weekSet = parseWeeks(rawWeeks);
+      const weeksArr = Array.from(weekSet);
+      const { wLo, wHi, wBig } = computeWeekMasks(weeksArr);
       const room = bestColMap.room !== undefined ? String(row[bestColMap.room] ?? "").trim() : "";
       const weeksRaw = String(rawWeeks || "1-16").trim();
 
@@ -578,7 +651,10 @@ function parseExcelWorkbook(workbook) {
           room,
           building: extractBuilding(room),
           weeksRaw,
-          weeks: Array.from(weekSet),
+          weeks: weeksArr,
+          wLo,
+          wHi,
+          wBig,
           parity: classifyWeekParity(weekSet)
         });
         validSessionRows++;
@@ -602,59 +678,33 @@ function parseExcelWorkbook(workbook) {
 }
 
 // ============================================================================
-// 6. GHÉP CẶP LỚP (LT + BT) & THUẬT TOÁN XẾP LỊCH
+// 6. GHÉP CẶP LỚP (LT + BT + TN) & THUẬT TOÁN XẾP LỊCH
 // ============================================================================
-function buildCourseBundles(courseEntry, filterValues) {
-  const courseData = state.courseCatalog.get(courseEntry.code);
-  if (!courseData) return [];
-
-  const classFilters = FILTER_REGISTRY.filter((f) => typeof f.classFilter === "function");
-  const classes = courseData.classes.filter((cls) => {
-    if (courseEntry.excludedIds.has(cls.classId)) return false;
-    return classFilters.every((f) => f.classFilter(cls, filterValues[f.id]));
-  });
-
-  const ltList = [];
-  const btList = [];
-  const combinedList = [];
-
-  for (const cls of classes) {
-    const t = cls.classType;
-    if (t === "LT") ltList.push(cls);
-    else if (t === "BT") btList.push(cls);
-    else if (t === "TN" || t === "TH") continue;
-    else combinedList.push(cls);
+function filterCandidatesByProgram(refCls, eligibleCandidates, fullCandidatePool) {
+  const refGroup = detectProgramGroup(refCls);
+  if (fullCandidatePool.some((c) => detectProgramGroup(c) === refGroup)) {
+    return eligibleCandidates.filter((c) => detectProgramGroup(c) === refGroup);
   }
-
-  let bundles = [];
-
-  if (ltList.length > 0 && btList.length > 0) {
-    for (const lt of ltList) {
-      const matchedBTs = btList.filter(
-        (bt) => bt.linkedId === lt.classId || lt.linkedId === bt.classId
-      );
-      const candidates = matchedBTs.length > 0 ? matchedBTs : btList;
-      for (const bt of candidates) {
-        bundles.push([lt, bt]);
-      }
-    }
-  } else if (combinedList.length > 0) {
-    bundles = combinedList.map((c) => [c]);
-  } else if (ltList.length > 0) {
-    bundles = ltList.map((c) => [c]);
-  } else if (btList.length > 0) {
-    bundles = btList.map((c) => [c]);
+  // Nếu file Excel không tách riêng hệ cho nhóm lớp kia (VD: ELITECH học chung TN thường)
+  if (refGroup !== "TALENT") {
+    return eligibleCandidates.filter((c) => !isTalentClass(c));
   }
+  return eligibleCandidates;
+}
 
-  return bundles.filter((b) => isClassListCompatible(b));
+function classMatchesFreeSessions(cls, blockedSessionsSet) {
+  if (blockedSessionsSet.size === 0) return true;
+  for (let i = 0; i < cls.sessions.length; i++) {
+    const s = cls.sessions[i];
+    if (s.start < 720 && blockedSessionsSet.has(`${s.day}-S`)) return false;
+    if (s.end > 720 && blockedSessionsSet.has(`${s.day}-C`)) return false;
+  }
+  return true;
 }
 
 function areTwoSessionsCompatible(s1, s2) {
   if (s1.day !== s2.day) return true;
-
-  const set1 = new Set(s1.weeks);
-  const set2 = new Set(s2.weeks);
-  if (!hasWeekOverlap(set1, set2)) return true;
+  if (!sessionsHaveWeekOverlap(s1, s2)) return true;
 
   const [first, second] = s1.start <= s2.start ? [s1, s2] : [s2, s1];
 
@@ -666,47 +716,188 @@ function areTwoSessionsCompatible(s1, s2) {
     second.room &&
     first.room.toUpperCase() === second.room.toUpperCase();
 
+  // Khác phòng cần tối thiểu 10 phút di chuyển
   if (!sameRoom && gap < 10) return false;
 
+  // Nghỉ trưa 11:00 (660) – 12:30 (750): không học quá 11:00 nếu có ca 12:30
   if (first.end > 660 && second.start <= 750) return false;
 
   return true;
 }
 
-function isClassListCompatible(classes) {
-  const allSessions = [];
-  for (const c of classes) {
-    for (const s of c.sessions) allSessions.push(s);
-  }
-  for (let i = 0; i < allSessions.length; i++) {
-    for (let j = i + 1; j < allSessions.length; j++) {
-      if (!areTwoSessionsCompatible(allSessions[i], allSessions[j])) return false;
+function areTwoClassesCompatible(c1, c2) {
+  const s1 = c1.sessions;
+  const s2 = c2.sessions;
+  for (let i = 0; i < s1.length; i++) {
+    for (let j = 0; j < s2.length; j++) {
+      if (!areTwoSessionsCompatible(s1[i], s2[j])) return false;
     }
   }
   return true;
 }
 
-function bundleMatchesFreeSessions(bundle, blockedSessionsSet) {
-  if (blockedSessionsSet.size === 0) return true;
-  for (const cls of bundle) {
-    for (const s of cls.sessions) {
-      if (s.start < 720 && blockedSessionsSet.has(`${s.day}-S`)) return false;
-      if (s.end > 720 && blockedSessionsSet.has(`${s.day}-C`)) return false;
-    }
+function isClassCompatibleWithList(cls, list) {
+  for (let i = 0; i < list.length; i++) {
+    if (!areTwoClassesCompatible(cls, list[i])) return false;
   }
   return true;
 }
 
 function isBundleCompatibleWithCurrent(bundle, currentClasses) {
-  const bundleSessions = bundle.flatMap((c) => c.sessions);
-  for (const existingCls of currentClasses) {
-    for (const es of existingCls.sessions) {
-      for (const bs of bundleSessions) {
-        if (!areTwoSessionsCompatible(es, bs)) return false;
-      }
+  for (let b = 0; b < bundle.length; b++) {
+    const bCls = bundle[b];
+    for (let c = 0; c < currentClasses.length; c++) {
+      if (!areTwoClassesCompatible(bCls, currentClasses[c])) return false;
     }
   }
   return true;
+}
+
+function buildCourseBundles(courseEntry, filterValues, blockedSessionsSet) {
+  const courseData = state.courseCatalog.get(courseEntry.code);
+  if (!courseData) return { bundles: [], reason: "không tìm thấy dữ liệu học phần." };
+
+  const allLT = [];
+  const allBT = [];
+  const allCombined = [];
+  const allLab = [];
+
+  for (const cls of courseData.classes) {
+    const t = normalizeClassType(cls.classType);
+    if (t === "LT") allLT.push(cls);
+    else if (t === "BT") allBT.push(cls);
+    else if (isLabType(t)) allLab.push(cls);
+    else allCombined.push(cls);
+  }
+
+  const classFilters = FILTER_REGISTRY.filter((f) => typeof f.classFilter === "function");
+  const eligibleClasses = courseData.classes.filter((cls) => {
+    if (courseEntry.excludedIds.has(cls.classId)) return false;
+    if (!classFilters.every((f) => f.classFilter(cls, filterValues[f.id]))) return false;
+    return classMatchesFreeSessions(cls, blockedSessionsSet);
+  });
+
+  const ltList = [];
+  const btList = [];
+  const combinedList = [];
+  const tnList = [];
+
+  for (const cls of eligibleClasses) {
+    const t = normalizeClassType(cls.classType);
+    if (t === "LT") ltList.push(cls);
+    else if (t === "BT") btList.push(cls);
+    else if (isLabType(t)) tnList.push(cls);
+    else combinedList.push(cls);
+  }
+
+  // Trường hợp học phần chỉ mở lớp TN/TH độc lập
+  if (allLT.length === 0 && allBT.length === 0 && allCombined.length === 0 && allLab.length > 0) {
+    return {
+      bundles: tnList.map((c) => [c]),
+      reason: tnList.length === 0 ? "không còn lớp TN/TH thỏa mãn điều kiện lọc hoặc buổi nghỉ." : ""
+    };
+  }
+
+  const allLTIdSet = new Set(allLT.map((c) => c.classId));
+  const mainBundles = [];
+
+  // Các lớp LT+BT (hoặc dạng ghép sẵn)
+  for (const c of combinedList) {
+    mainBundles.push([c]);
+  }
+
+  // Các cặp LT + BT riêng
+  if (allLT.length > 0 && allBT.length > 0) {
+    for (const lt of ltList) {
+      const allLinkedBTs = allBT.filter(
+        (bt) => bt.linkedId === lt.classId || lt.linkedId === bt.classId
+      );
+      let candidates;
+      if (allLinkedBTs.length > 0) {
+        candidates = btList.filter(
+          (bt) => bt.linkedId === lt.classId || lt.linkedId === bt.classId
+        );
+      } else {
+        // Tránh ghép nhầm BT đã gắn cứng cho lớp LT khác
+        const availableBTs = btList.filter(
+          (bt) => !bt.linkedId || !allLTIdSet.has(bt.linkedId)
+        );
+        candidates = filterCandidatesByProgram(lt, availableBTs, allBT);
+      }
+      for (const bt of candidates) {
+        if (areTwoClassesCompatible(lt, bt)) {
+          mainBundles.push([lt, bt]);
+        }
+      }
+    }
+  } else if (allCombined.length === 0 && allLT.length > 0) {
+    for (const lt of ltList) mainBundles.push([lt]);
+  } else if (allCombined.length === 0 && allBT.length > 0) {
+    for (const bt of btList) mainBundles.push([bt]);
+  }
+
+  if (mainBundles.length === 0) {
+    let reason = "không còn lớp nào thỏa mãn điều kiện lọc hoặc buổi nghỉ.";
+    if (allLT.length > 0 && allBT.length > 0 && allCombined.length === 0) {
+      if (ltList.length === 0) reason = "không còn lớp LT thỏa mãn điều kiện lọc hoặc buổi nghỉ.";
+      else if (btList.length === 0) reason = "không còn lớp BT thỏa mãn điều kiện lọc hoặc buổi nghỉ.";
+      else reason = "các lớp LT và BT đang chọn bị trùng giờ/nghỉ trưa hoặc không khớp mã lớp kèm.";
+    }
+    return { bundles: [], reason };
+  }
+
+  const shouldIncludeTN = allLab.length > 0 && courseEntry.includeTN !== false;
+  if (!shouldIncludeTN) {
+    return { bundles: mainBundles, reason: "" };
+  }
+
+  if (tnList.length === 0) {
+    return {
+      bundles: [],
+      reason:
+        "không còn lớp thí nghiệm (TN) thỏa mãn điều kiện lọc hoặc buổi nghỉ. Bạn có thể bỏ tick 'Ghép lớp Thí nghiệm (TN)' trong mục Chọn lớp nếu chưa muốn xếp TN."
+    };
+  }
+
+  const allMainIdSet = new Set([...allLT, ...allBT, ...allCombined].map((c) => c.classId));
+  const fullBundles = [];
+
+  for (const mainBundle of mainBundles) {
+    const mainIds = new Set(mainBundle.map((c) => c.classId));
+    const mainLinkedIds = new Set(mainBundle.map((c) => c.linkedId).filter(Boolean));
+    const allLinkedTNs = allLab.filter(
+      (tn) => mainIds.has(tn.linkedId) || mainLinkedIds.has(tn.classId)
+    );
+
+    let tnCandidates;
+    if (allLinkedTNs.length > 0) {
+      tnCandidates = tnList.filter(
+        (tn) => mainIds.has(tn.linkedId) || mainLinkedIds.has(tn.classId)
+      );
+    } else {
+      // Không lấy lớp TN đã gắn linkedId sang một lớp LT/BT khác
+      const freeTNs = tnList.filter(
+        (tn) => !tn.linkedId || mainIds.has(tn.linkedId) || !allMainIdSet.has(tn.linkedId)
+      );
+      tnCandidates = filterCandidatesByProgram(mainBundle[0], freeTNs, allLab);
+    }
+
+    for (const tn of tnCandidates) {
+      if (isClassCompatibleWithList(tn, mainBundle)) {
+        fullBundles.push([...mainBundle, tn]);
+      }
+    }
+  }
+
+  if (fullBundles.length === 0) {
+    return {
+      bundles: [],
+      reason:
+        "các lớp LT/BT/LT+BT không ghép được với lớp TN (bị trùng giờ, nghỉ trưa hoặc khác hệ Tài năng / CT Chuẩn)."
+    };
+  }
+
+  return { bundles: fullBundles, reason: "" };
 }
 
 // ============================================================================
@@ -811,14 +1002,29 @@ function evaluateSchedule(classes) {
     }
   };
 
+  // Chỉ cảnh báo thí nghiệm nếu phương án chưa chứa lớp TN/TH cho học phần đó
   const courseCodesInSchedule = Array.from(new Set(classes.map((c) => c.courseCode)));
   for (const code of courseCodesInSchedule) {
     const info = state.courseCatalog.get(code);
     if (!info || !info.requiresLab) continue;
-    pushWarning(
-      `has-lab-${code}`,
-      `Học phần có thí nghiệm: ${info.code} – ${info.name} (lưu ý theo dõi lịch chia nhóm/đăng ký lớp TN riêng nếu có).`
+
+    const hasLabInSchedule = classes.some(
+      (c) => c.courseCode === code && isLabType(c.classType)
     );
+    if (hasLabInSchedule) continue;
+
+    const courseEntry = state.selectedCourses.find((c) => c.code === code);
+    if (info.hasLabClasses && courseEntry && courseEntry.includeTN === false) {
+      pushWarning(
+        `lab-disabled-${code}`,
+        `Chưa ghép lớp thí nghiệm (TN) cho ${info.code} – ${info.name} (đang tắt ghép TN trong mục Chọn lớp).`
+      );
+    } else if (!info.hasLabClasses) {
+      pushWarning(
+        `has-lab-${code}`,
+        `Học phần có thí nghiệm: ${info.code} – ${info.name} (file Excel chưa có lịch lớp TN đi kèm — cần đăng ký/theo dõi lịch TN riêng).`
+      );
+    }
   }
 
   for (const cls of classes) {
@@ -833,12 +1039,18 @@ function evaluateSchedule(classes) {
 
   const programs = new Set(classes.map((c) => detectProgramGroup(c)));
   if (programs.size > 1) {
-    pushWarning("mixed-prog", "Tổ hợp có chứa lớp thuộc nhiều hệ đào tạo khác nhau (Chuẩn / Tài năng / ELITECH / SIE).");
+    pushWarning(
+      "mixed-prog",
+      "Tổ hợp có chứa lớp thuộc nhiều hệ đào tạo khác nhau (Chuẩn / Tài năng / ELITECH / SIE)."
+    );
   }
 
   for (let d = 2; d <= 7; d++) {
     if (dayMinutes[d] > 360) {
-      pushWarning(`heavy-${d}`, `Thứ ${d} có lịch học dày (${Math.round(dayMinutes[d] / 45)} tiết trong ngày).`);
+      pushWarning(
+        `heavy-${d}`,
+        `Thứ ${d} có lịch học dày (${Math.round(dayMinutes[d] / 45)} tiết trong ngày).`
+      );
     }
   }
 
@@ -852,7 +1064,7 @@ function evaluateSchedule(classes) {
       if (overlapTime) {
         pushWarning(
           `parity-${a.cls.classId}-${b.cls.classId}`,
-          `Học đan xen tuần (Chẵn/Lẻ) vào Thứ ${a.day}: lớp ${a.cls.classId} (${a.cls.courseCode} – ${a.cls.courseName}, tuần ${a.weeksRaw}) và lớp ${b.cls.classId} (${b.cls.courseCode} – ${b.cls.courseName}, tuần ${b.weeksRaw}).`
+          `Học đan xen tuần (không trùng tuần học) vào Thứ ${a.day}: lớp ${a.cls.classId} (${a.cls.courseCode} – ${a.cls.courseName}, tuần ${a.weeksRaw}) và lớp ${b.cls.classId} (${b.cls.courseCode} – ${b.cls.courseName}, tuần ${b.weeksRaw}).`
         );
       } else {
         const [first, second] = a.start <= b.start ? [a, b] : [b, a];
@@ -874,7 +1086,7 @@ function evaluateSchedule(classes) {
   }
 
   return {
-    classes,
+    classes: [...classes],
     sessions,
     warnings,
     timeSignature: computeTimeSignature(classes),
@@ -898,7 +1110,6 @@ function compareSchedules(a, b, mode) {
       b.metrics.fullDaysOff - a.metrics.fullDaysOff
     );
   }
-  // Mặc định: daysOff (Nhiều ngày nghỉ nhất)
   return (
     b.metrics.fullDaysOff - a.metrics.fullDaysOff ||
     a.metrics.maxSingleGapMinutes - b.metrics.maxSingleGapMinutes ||
@@ -966,6 +1177,14 @@ function applyResultViewMode() {
   renderCurrentSchedule();
 }
 
+function countBits6(mask) {
+  let c = 0;
+  for (let d = 2; d <= 7; d++) {
+    if (mask & (1 << d)) c++;
+  }
+  return c;
+}
+
 function generateAllSchedules(silent = false) {
   if (state.allClasses.length === 0) {
     if (!silent) alert("Vui lòng tải lên file Excel thời khóa biểu trước.");
@@ -986,36 +1205,35 @@ function generateAllSchedules(silent = false) {
 
   const courseBundlesList = activeCourses
     .map((entry) => {
-      const bundles = buildCourseBundles(entry, filterValues)
-        .filter((b) => bundleMatchesFreeSessions(b, blockedSessionsSet))
-        .sort((b1, b2) => {
-          const note1 = b1.reduce((acc, c) => acc + (c.note ? 1 : 0), 0);
-          const note2 = b2.reduce((acc, c) => acc + (c.note ? 1 : 0), 0);
-          return note1 - note2;
-        });
-      return { code: entry.code, bundles };
+      const { bundles, reason } = buildCourseBundles(entry, filterValues, blockedSessionsSet);
+      bundles.sort((b1, b2) => {
+        const note1 = b1.reduce((acc, c) => acc + (c.note ? 1 : 0), 0);
+        const note2 = b2.reduce((acc, c) => acc + (c.note ? 1 : 0), 0);
+        return note1 - note2;
+      });
+      return { code: entry.code, bundles, reason };
     })
     .sort((a, b) => a.bundles.length - b.bundles.length);
 
   const emptyCourse = courseBundlesList.find((item) => item.bundles.length === 0);
   if (emptyCourse) {
+    const msg = `Học phần ${emptyCourse.code}: ${emptyCourse.reason}`;
     state.allMatchedSchedules = [];
     state.displayedSchedules = [];
     state.uniqueTimeCount = 0;
     state.isSearchCapped = false;
+    state.emptyReason = msg;
     state.currentIndex = 0;
     showWorkspaceView();
     renderCurrentSchedule();
-    if (!silent) {
-      alert(`Không có lớp nào của học phần ${emptyCourse.code} thỏa mãn điều kiện lọc hiện tại.`);
-    }
+    if (!silent) alert(msg);
     return true;
   }
 
   const allResults = [];
   const MAX_RAW_STORE = 50000;
   const MAX_EVALUATE = 250000;
-  const TIME_BUDGET_MS = 1800;
+  const TIME_BUDGET_MS = 2200;
   const startTime = performance.now();
 
   let evaluatedCount = 0;
@@ -1024,31 +1242,12 @@ function generateAllSchedules(silent = false) {
   const minDaysOff = Number(filterValues.minDaysOff || 0);
   const minMorningOff = Number(filterValues.minMorningOff || 0);
   const minAfternoonOff = Number(filterValues.minAfternoonOff || 0);
+  const useSessionPruning = minDaysOff > 0 || minMorningOff > 0 || minAfternoonOff > 0;
 
-  function backtrack(idx, chosenClasses) {
+  const chosenClasses = [];
+
+  function backtrack(idx, busyDayMask, busyMorningMask, busyAfternoonMask) {
     if (aborted) return;
-
-    if (minDaysOff > 0 || minMorningOff > 0 || minAfternoonOff > 0) {
-      const busyD = new Set();
-      const busyS = new Set();
-      for (const c of chosenClasses) {
-        for (const s of c.sessions) {
-          if (s.day >= 2 && s.day <= 7) {
-            busyD.add(s.day);
-            if (s.start < 720) busyS.add(`${s.day}-S`);
-            if (s.end > 720) busyS.add(`${s.day}-C`);
-          }
-        }
-      }
-      if (6 - busyD.size < minDaysOff) return;
-      let mOff = 0;
-      let aOff = 0;
-      for (let d = 2; d <= 7; d++) {
-        if (!busyS.has(`${d}-S`)) mOff++;
-        if (!busyS.has(`${d}-C`)) aOff++;
-      }
-      if (mOff < minMorningOff || aOff < minAfternoonOff) return;
-    }
 
     if (idx === courseBundlesList.length) {
       evaluatedCount++;
@@ -1068,18 +1267,50 @@ function generateAllSchedules(silent = false) {
       return;
     }
 
-    for (const bundle of courseBundlesList[idx].bundles) {
+    const bundles = courseBundlesList[idx].bundles;
+    const prevLen = chosenClasses.length;
+
+    for (let i = 0; i < bundles.length; i++) {
       if (aborted) return;
-      if (isBundleCompatibleWithCurrent(bundle, chosenClasses)) {
-        backtrack(idx + 1, [...chosenClasses, ...bundle]);
+      const bundle = bundles[i];
+      if (!isBundleCompatibleWithCurrent(bundle, chosenClasses)) continue;
+
+      let nextDay = busyDayMask;
+      let nextM = busyMorningMask;
+      let nextA = busyAfternoonMask;
+
+      if (useSessionPruning) {
+        for (let b = 0; b < bundle.length; b++) {
+          const sess = bundle[b].sessions;
+          for (let sIdx = 0; sIdx < sess.length; sIdx++) {
+            const s = sess[sIdx];
+            if (s.day >= 2 && s.day <= 7) {
+              const bit = 1 << s.day;
+              nextDay |= bit;
+              if (s.start < 720) nextM |= bit;
+              if (s.end > 720) nextA |= bit;
+            }
+          }
+        }
+        if (6 - countBits6(nextDay) < minDaysOff) continue;
+        if (6 - countBits6(nextM) < minMorningOff) continue;
+        if (6 - countBits6(nextA) < minAfternoonOff) continue;
       }
+
+      for (let b = 0; b < bundle.length; b++) chosenClasses.push(bundle[b]);
+      backtrack(idx + 1, nextDay, nextM, nextA);
+      chosenClasses.length = prevLen;
     }
   }
 
-  backtrack(0, []);
+  backtrack(0, 0, 0, 0);
 
   state.allMatchedSchedules = allResults;
   state.isSearchCapped = aborted;
+  state.emptyReason =
+    allResults.length === 0
+      ? "Các học phần đang chọn đều có lớp mở nhưng bị trùng lịch hoặc không đạt điều kiện lọc (ngày/buổi nghỉ, khoảng cách tối đa giữa các lớp)."
+      : "";
   showWorkspaceView();
   applyResultViewMode();
   return true;
@@ -1157,6 +1388,19 @@ function indexClassesToCatalog(classes, meta) {
   state.courseCatalog.clear();
 
   for (const cls of classes) {
+    // Chuẩn hóa lại loại lớp & bitmask tuần (hỗ trợ cả dữ liệu cũ đã lưu trong IndexedDB)
+    cls.classType = normalizeClassType(cls.classType);
+    if (Array.isArray(cls.sessions)) {
+      for (const s of cls.sessions) {
+        if (s.wLo === undefined) {
+          const { wLo, wHi, wBig } = computeWeekMasks(s.weeks);
+          s.wLo = wLo;
+          s.wHi = wHi;
+          s.wBig = wBig;
+        }
+      }
+    }
+
     if (!state.courseCatalog.has(cls.courseCode)) {
       state.courseCatalog.set(cls.courseCode, {
         code: cls.courseCode,
@@ -1164,12 +1408,16 @@ function indexClassesToCatalog(classes, meta) {
         searchBlob: normalizeSearchText(`${cls.courseCode} ${cls.courseName}`),
         credits: cls.credits,
         requiresLab: Boolean(cls.requiresLab),
+        hasLabClasses: false,
         classes: []
       });
     }
     const entry = state.courseCatalog.get(cls.courseCode);
     entry.classes.push(cls);
-    if (cls.requiresLab || cls.classType === "TN" || cls.classType === "TH") {
+    if (isLabType(cls.classType)) {
+      entry.hasLabClasses = true;
+      entry.requiresLab = true;
+    } else if (cls.requiresLab) {
       entry.requiresLab = true;
     }
   }
@@ -1185,6 +1433,21 @@ function indexClassesToCatalog(classes, meta) {
 
   document.getElementById("btnOpenStats").disabled = false;
   renderCourseList();
+}
+
+function summarizeCourseClassGroups(info, entry) {
+  const groups = new Map();
+  for (const cls of info.classes) {
+    const t = normalizeClassType(cls.classType);
+    if (!groups.has(t)) groups.set(t, { total: 0, selected: 0 });
+    const g = groups.get(t);
+    g.total++;
+    if (!entry.excludedIds.has(cls.classId)) g.selected++;
+  }
+  const orderedKeys = Array.from(groups.keys()).sort(
+    (a, b) => getClassTypeOrder(a) - getClassTypeOrder(b) || a.localeCompare(b)
+  );
+  return orderedKeys.map((type) => ({ type, ...groups.get(type) }));
 }
 
 function renderCourseList() {
@@ -1215,26 +1478,38 @@ function renderCourseList() {
     const card = document.createElement("div");
     card.className = `course-item ${entry.enabled ? "" : "unchecked"}`;
 
-    const labTag = info.requiresLab ? `<span class="lab-badge">Có TN</span>` : "";
-    const totalCls = info.classes.length;
-    const selectedCls = info.classes.filter((c) => !entry.excludedIds.has(c.classId)).length;
-    const isZeroSelected = selectedCls === 0;
-    const classStatusStr =
-      selectedCls < totalCls
-        ? ` · Đã chọn ${selectedCls}/${totalCls} lớp`
-        : ` · ${totalCls} lớp mở`;
+    const hasNonLab = info.classes.some((c) => !isLabType(c.classType));
+    const includeTN = entry.includeTN !== false;
+    const groupStats = summarizeCourseClassGroups(info, entry);
+
+    let isMissingRequiredGroup = false;
+    const metaParts = groupStats.map((g) => {
+      if (isLabType(g.type) && hasNonLab && !includeTN) {
+        return `Tắt ${g.type}`;
+      }
+      if (g.selected === 0) isMissingRequiredGroup = true;
+      return `${g.selected}/${g.total} ${g.type}`;
+    });
+
+    const labTag = info.hasLabClasses
+      ? includeTN
+        ? `<span class="lab-badge">Có TN</span>`
+        : `<span class="lab-badge lab-badge-muted">Tắt TN</span>`
+      : info.requiresLab
+      ? `<span class="lab-badge">Có TN</span>`
+      : "";
 
     card.innerHTML = `
       <div class="course-item-main">
-        <input type="checkbox" ${entry.enabled ? "checked" : ""} data-toggle-course="${entry.code}" />
+        <input type="checkbox" ${entry.enabled ? "checked" : ""} data-toggle-course="${escapeHtml(entry.code)}" />
         <div>
-          <div><span class="course-code">${info.code}</span> <span class="course-name">${info.name}</span>${labTag}</div>
-          <div class="course-meta ${isZeroSelected ? "warn-text" : ""}">${info.credits} TC${classStatusStr}</div>
+          <div><span class="course-code">${escapeHtml(info.code)}</span> <span class="course-name">${escapeHtml(info.name)}</span>${labTag}</div>
+          <div class="course-meta ${isMissingRequiredGroup ? "warn-text" : ""}">${info.credits} TC · ${metaParts.join(" · ")}</div>
         </div>
       </div>
       <div class="course-actions">
-        <button type="button" class="btn btn-outline btn-sm" data-filter-course="${entry.code}">Chọn lớp</button>
-        <button type="button" class="btn btn-ghost btn-sm" data-remove-course="${entry.code}">×</button>
+        <button type="button" class="btn btn-outline btn-sm" data-filter-course="${escapeHtml(entry.code)}">Chọn lớp</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-remove-course="${escapeHtml(entry.code)}">×</button>
       </div>
     `;
     listEl.appendChild(card);
@@ -1253,7 +1528,8 @@ function renderCurrentSchedule() {
 
   const summaryEl = document.getElementById("distinctSummaryText");
   if (rawTotal > 0) {
-    summaryEl.textContent = `(${distinctTotal.toLocaleString("vi-VN")} khung giờ khác nhau · đang duyệt ${shownTotal.toLocaleString("vi-VN")})`;
+    const capNote = state.isSearchCapped ? " · chạm giới hạn duyệt" : "";
+    summaryEl.textContent = `(${distinctTotal.toLocaleString("vi-VN")} khung giờ khác nhau · đang duyệt ${shownTotal.toLocaleString("vi-VN")}${capNote})`;
   } else {
     summaryEl.textContent = "";
   }
@@ -1274,6 +1550,13 @@ function renderCurrentSchedule() {
 
   if (!hasResult) {
     emptyEl.classList.remove("hidden");
+    const reasonText =
+      state.emptyReason ||
+      "Hãy bấm nút Cài đặt & Bộ lọc ở góc trên bên phải để tuỳ chỉnh điều kiện lọc hoặc chọn lại học phần.";
+    emptyEl.innerHTML = `
+      <h3>Không có phương án phù hợp</h3>
+      <p>${escapeHtml(reasonText)}</p>
+    `;
     wrapEl.classList.add("hidden");
     warnCard.classList.add("hidden");
     tableCard.classList.add("hidden");
@@ -1299,7 +1582,7 @@ function renderCurrentSchedule() {
     warnCard.classList.remove("hidden");
     document.getElementById("warningCountBadge").textContent = `${schedule.warnings.length} lưu ý`;
     document.getElementById("warningsList").innerHTML = schedule.warnings
-      .map((w) => `<li>${w}</li>`)
+      .map((w) => `<li>${escapeHtml(w)}</li>`)
       .join("");
   } else {
     warnCard.classList.add("hidden");
@@ -1371,19 +1654,32 @@ function renderCurrentSchedule() {
           idx !== i && Math.max(s.start, other.start) < Math.min(s.end, other.end)
       );
 
+      const isLab = isLabType(s.cls.classType);
       const block = document.createElement("div");
-      block.className = `tt-block ${s.parity !== "BOTH" ? "alt-week" : ""}`;
+      block.className = `tt-block ${isLab ? "tt-block-lab" : ""} ${s.parity !== "BOTH" ? "alt-week" : ""}`.trim();
       block.style.top = `${(s.start - START_MIN) * PX_PER_MIN + 1}px`;
       block.style.height = `${Math.max((s.end - s.start) * PX_PER_MIN - 2, 24)}px`;
 
       if (overlappingSibling && weekView === "ALL") {
-        const isLeft = s.parity === "ODD" || (s.parity !== "EVEN" && s.cls.classId < overlappingSibling.cls.classId);
+        const isLeft =
+          s.parity === "ODD" ||
+          (s.parity !== "EVEN" && s.cls.classId < overlappingSibling.cls.classId);
         block.style.left = isLeft ? "3px" : "50%";
         block.style.width = "calc(50% - 4px)";
       } else {
         block.style.left = "3px";
         block.style.right = "3px";
       }
+
+      block.title = [
+        `${s.cls.courseCode} – ${s.cls.courseName} (${s.cls.classType})`,
+        `Mã lớp: #${s.cls.classId}${s.cls.linkedId ? ` (kèm ${s.cls.linkedId})` : ""}`,
+        `Thời gian: Thứ ${s.day}, ${formatMinutes(s.start)}–${formatMinutes(s.end)}`,
+        `Phòng: ${s.room || "Chưa rõ"} · Tuần: ${s.weeksRaw}`,
+        s.cls.note ? `Ghi chú: ${s.cls.note}` : ""
+      ]
+        .filter(Boolean)
+        .join("\n");
 
       const parityBadge =
         s.parity === "EVEN"
@@ -1394,10 +1690,10 @@ function renderCurrentSchedule() {
 
       block.innerHTML = `
         <div>
-          <div class="tt-block-top">${s.cls.courseCode} (${s.cls.classType})${parityBadge}</div>
-          <div class="tt-block-code">#${s.cls.classId} · ${s.room || "Chưa rõ phòng"}</div>
+          <div class="tt-block-top">${escapeHtml(s.cls.courseCode)} (${escapeHtml(s.cls.classType)})${parityBadge}</div>
+          <div class="tt-block-code">#${escapeHtml(s.cls.classId)} · ${escapeHtml(s.room || "Chưa rõ phòng")}</div>
         </div>
-        <div class="tt-block-meta">${formatMinutes(s.start)}–${formatMinutes(s.end)} · T:${s.weeksRaw}</div>
+        <div class="tt-block-meta">${formatMinutes(s.start)}–${formatMinutes(s.end)} · T:${escapeHtml(s.weeksRaw)}</div>
       `;
       dayCol.appendChild(block);
     }
@@ -1408,21 +1704,31 @@ function renderCurrentSchedule() {
   document.getElementById("scheduleMetricsText").textContent =
     `Nghỉ trọn ${schedule.metrics.fullDaysOff} ngày · Khoảng cách max trong ngày: ${schedule.metrics.maxSingleGapMinutes} phút · Sáng nghỉ: ${schedule.metrics.morningSessionsOff} · Chiều nghỉ: ${schedule.metrics.afternoonSessionsOff}`;
 
+  const sortedClasses = [...schedule.classes].sort(
+    (a, b) =>
+      a.courseCode.localeCompare(b.courseCode) ||
+      getClassTypeOrder(a.classType) - getClassTypeOrder(b.classType) ||
+      a.classId.localeCompare(b.classId)
+  );
+
   const tbody = document.getElementById("selectedClassesBody");
-  tbody.innerHTML = schedule.classes
+  tbody.innerHTML = sortedClasses
     .map((cls) => {
       const schedStr = cls.sessions
-        .map((s) => `T${s.day} (${formatMinutes(s.start)}–${formatMinutes(s.end)}) - ${s.room || "?"}`)
+        .map(
+          (s) =>
+            `T${s.day} (${formatMinutes(s.start)}–${formatMinutes(s.end)}) - ${escapeHtml(s.room || "?")}`
+        )
         .join("<br/>");
-      const weeksStr = cls.sessions.map((s) => s.weeksRaw).join("; ");
-      const extraInfo = [cls.program, cls.note].filter(Boolean).join(" · ") || "—";
+      const weeksStr = cls.sessions.map((s) => escapeHtml(s.weeksRaw)).join("; ");
+      const extraInfo = [cls.program, cls.note].filter(Boolean).map(escapeHtml).join(" · ") || "—";
       return `
         <tr>
-          <td><strong>${cls.classId}</strong></td>
-          <td>${cls.linkedId || "—"}</td>
-          <td>${cls.courseCode}</td>
-          <td>${cls.courseName}</td>
-          <td>${cls.classType}</td>
+          <td><strong>${escapeHtml(cls.classId)}</strong></td>
+          <td>${escapeHtml(cls.linkedId || "—")}</td>
+          <td>${escapeHtml(cls.courseCode)}</td>
+          <td>${escapeHtml(cls.courseName)}</td>
+          <td>${escapeHtml(cls.classType)}</td>
           <td>${schedStr}</td>
           <td>${weeksStr}</td>
           <td>${cls.enrolled}/${cls.maxSeats || "?"}</td>
@@ -1447,6 +1753,7 @@ function addSingleCourseByCode(code) {
     state.selectedCourses.push({
       code: normCode,
       enabled: true,
+      includeTN: true,
       excludedIds: new Set()
     });
   }
@@ -1481,7 +1788,7 @@ function renderCourseSuggestions(query) {
   }
 
   if (matches.length === 0) {
-    dropdown.innerHTML = `<div class="suggest-empty">Không tìm thấy học phần nào khớp với "${query}".</div>`;
+    dropdown.innerHTML = `<div class="suggest-empty">Không tìm thấy học phần nào khớp với "${escapeHtml(query)}".</div>`;
     dropdown.classList.remove("hidden");
     return;
   }
@@ -1491,10 +1798,10 @@ function renderCourseSuggestions(query) {
     .map((info) => {
       const alreadyAdded = selectedSet.has(info.code);
       return `
-        <div class="suggest-item" data-pick-course="${info.code}">
+        <div class="suggest-item" data-pick-course="${escapeHtml(info.code)}">
           <div class="suggest-item-info">
             <div class="suggest-item-title">
-              <span class="course-code">${info.code}</span> — ${info.name}
+              <span class="course-code">${escapeHtml(info.code)}</span> — ${escapeHtml(info.name)}
             </div>
             <div class="suggest-item-sub">${info.credits} tín chỉ · ${info.classes.length} lớp mở</div>
           </div>
@@ -1532,6 +1839,7 @@ function addCoursesFromBatchInput() {
       state.selectedCourses.push({
         code,
         enabled: true,
+        includeTN: true,
         excludedIds: new Set()
       });
     }
@@ -1556,6 +1864,7 @@ function persistSelectedCourses() {
   const serializable = state.selectedCourses.map((c) => ({
     code: c.code,
     enabled: c.enabled,
+    includeTN: c.includeTN !== false,
     excludedIds: Array.from(c.excludedIds)
   }));
   localStorage.setItem(STORAGE_KEYS.SELECTED_COURSES, JSON.stringify(serializable));
@@ -1574,6 +1883,7 @@ async function restoreStoredState() {
       state.selectedCourses = parsed.map((c) => ({
         code: c.code,
         enabled: c.enabled,
+        includeTN: c.includeTN !== false,
         excludedIds: new Set(c.excludedIds || [])
       }));
       renderCourseList();
@@ -1618,7 +1928,7 @@ function renderFavorites() {
     .map(
       (fav, idx) => `
       <div class="fav-chip" data-load-fav="${idx}">
-        <span><strong>PA #${idx + 1}</strong> (${fav.ids.join(", ")})</span>
+        <span><strong>PA #${idx + 1}</strong> (${escapeHtml(fav.ids.join(", "))})</span>
         <button type="button" class="link-btn" data-del-fav="${idx}">×</button>
       </div>
     `
@@ -1626,12 +1936,23 @@ function renderFavorites() {
     .join("");
 }
 
+function ensureClassFilterTNBar() {
+  let bar = document.getElementById("classFilterTNBar");
+  if (bar) return bar;
+  const modalBody = document.querySelector("#classFilterModal .modal-body");
+  const tableWrap = modalBody.querySelector(".modal-table-wrap");
+  bar = document.createElement("div");
+  bar.id = "classFilterTNBar";
+  bar.className = "class-filter-tn-bar hidden";
+  modalBody.insertBefore(bar, tableWrap);
+  return bar;
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   renderDynamicFilters();
   showOnboardingView();
   await restoreStoredState();
 
-  // Nếu người dùng đã có sẵn file TKB và danh sách HP từ lần trước, tự xếp và vào thẳng TKB
   if (state.allClasses.length > 0 && state.selectedCourses.some((c) => c.enabled)) {
     generateAllSchedules(true);
   }
@@ -1667,7 +1988,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     location.reload();
   });
 
-  // Chuyển tab nhập học phần (Tìm theo tên/mã vs Nhập mã hàng loạt)
+  // Chuyển tab nhập học phần
   document.querySelectorAll("[data-course-input-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const target = btn.dataset.courseInputTab;
@@ -1694,8 +2015,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   courseSuggestDropdown.addEventListener("click", (e) => {
     const item = e.target.closest("[data-pick-course]");
     if (!item) return;
-    const code = item.dataset.pickCourse;
-    addSingleCourseByCode(code);
+    addSingleCourseByCode(item.dataset.pickCourse);
     renderCourseSuggestions(courseSearchInput.value);
     courseSearchInput.focus();
   });
@@ -1742,7 +2062,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.querySelectorAll("[data-free-session]").forEach((cb) => (cb.checked = false));
   });
 
-  // Nút Xếp thời khóa biểu (dùng chung cho Trang mở đầu & Modal Cài đặt)
+  // Nút Xếp thời khóa biểu
   document.getElementById("btnGenerate").addEventListener("click", () => {
     const ok = generateAllSchedules(false);
     if (ok && settingsModal.open) {
@@ -1827,6 +2147,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         state.displayedSchedules = [fav.schedule];
         state.uniqueTimeCount = 1;
         state.isSearchCapped = false;
+        state.emptyReason = "";
         state.currentIndex = 0;
         renderCurrentSchedule();
       }
@@ -1844,16 +2165,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderStatsTable(e.target.value)
   );
 
-  // Modal Chọn lớp 1 chạm
+  // Modal Chọn lớp (tách nhóm LT / BT / LT+BT / TN + bật/tắt ghép TN)
   const classModal = document.getElementById("classFilterModal");
   document.getElementById("btnCloseClassFilter").addEventListener("click", () => {
     classModal.close();
+  });
+  classModal.addEventListener("close", () => {
     renderCourseList();
   });
 
   document.getElementById("btnSelectAllClasses").addEventListener("click", () => {
-    const code = state.activeFilterCourseCode;
-    const entry = state.selectedCourses.find((c) => c.code === code);
+    const entry = state.selectedCourses.find((c) => c.code === state.activeFilterCourseCode);
     if (!entry) return;
     entry.excludedIds.clear();
     renderClassFilterModalRows();
@@ -1871,12 +2193,28 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.getElementById("classFilterModalBody").addEventListener("click", (e) => {
+    const code = state.activeFilterCourseCode;
+    const info = state.courseCatalog.get(code);
+    const entry = state.selectedCourses.find((c) => c.code === code);
+    if (!info || !entry) return;
+
+    // Nút chọn/bỏ nhanh cả một nhóm (LT / BT / LT+BT / TN)
+    const groupSelectBtn = e.target.closest("[data-group-action]");
+    if (groupSelectBtn) {
+      const action = groupSelectBtn.dataset.groupAction;
+      const targetType = groupSelectBtn.dataset.groupType;
+      for (const cls of info.classes) {
+        if (normalizeClassType(cls.classType) !== targetType) continue;
+        if (action === "select") entry.excludedIds.delete(cls.classId);
+        else entry.excludedIds.add(cls.classId);
+      }
+      renderClassFilterModalRows();
+      return;
+    }
+
     const row = e.target.closest("tr[data-row-cid]");
     if (!row) return;
     const cid = row.dataset.rowCid;
-    const code = state.activeFilterCourseCode;
-    const entry = state.selectedCourses.find((c) => c.code === code);
-    if (!entry) return;
 
     if (e.target.matches("input[data-check-cid]")) {
       if (e.target.checked) entry.excludedIds.delete(cid);
@@ -1900,8 +2238,8 @@ function renderStatsTable(keyword) {
     const totalMax = info.classes.reduce((s, c) => s + c.maxSeats, 0);
     rows.push(`
       <tr>
-        <td><strong>${info.code}</strong></td>
-        <td>${info.name}</td>
+        <td><strong>${escapeHtml(info.code)}</strong></td>
+        <td>${escapeHtml(info.name)}</td>
         <td>${info.credits}</td>
         <td>${info.requiresLab ? "Có TN" : "Không"}</td>
         <td>${info.classes.length}</td>
@@ -1912,6 +2250,15 @@ function renderStatsTable(keyword) {
   tbody.innerHTML = rows.join("");
 }
 
+function getGroupLabel(type) {
+  if (type === "LT") return "Lý thuyết (LT)";
+  if (type === "BT") return "Bài tập (BT)";
+  if (type === "LT+BT") return "Lý thuyết + Bài tập (LT+BT)";
+  if (type === "TN") return "Thí nghiệm (TN)";
+  if (type === "TH") return "Thực hành (TH)";
+  return `Nhóm ${type}`;
+}
+
 function renderClassFilterModalRows() {
   const code = state.activeFilterCourseCode;
   const info = state.courseCatalog.get(code);
@@ -1920,34 +2267,106 @@ function renderClassFilterModalRows() {
 
   const tbody = document.getElementById("classFilterModalBody");
   const summaryEl = document.getElementById("classFilterSummaryText");
+  const tnBar = ensureClassFilterTNBar();
 
-  const total = info.classes.length;
-  const selectedCount = info.classes.filter((c) => !entry.excludedIds.has(c.classId)).length;
-  summaryEl.textContent = `Đang chọn: ${selectedCount} / ${total} lớp`;
+  const groupedMap = new Map();
+  let hasNonLab = false;
+  for (const cls of info.classes) {
+    const t = normalizeClassType(cls.classType);
+    if (!isLabType(t)) hasNonLab = true;
+    if (!groupedMap.has(t)) groupedMap.set(t, []);
+    groupedMap.get(t).push(cls);
+  }
 
-  tbody.innerHTML = info.classes
-    .map((cls) => {
+  const orderedTypes = Array.from(groupedMap.keys()).sort(
+    (a, b) => getClassTypeOrder(a) - getClassTypeOrder(b) || a.localeCompare(b)
+  );
+
+  const includeTN = entry.includeTN !== false;
+
+  // Thanh bật/tắt ghép lớp TN riêng cho từng môn
+  if (info.hasLabClasses && hasNonLab) {
+    tnBar.classList.remove("hidden");
+    tnBar.innerHTML = `
+      <label class="tn-toggle-label">
+        <input type="checkbox" id="chkCourseIncludeTN" ${includeTN ? "checked" : ""} />
+        <span><strong>Ghép lớp Thí nghiệm (TN)</strong> khi xếp lịch môn này (tự tách riêng Tài năng / CT Chuẩn)</span>
+      </label>
+    `;
+    tnBar.querySelector("#chkCourseIncludeTN").addEventListener("change", (e) => {
+      entry.includeTN = e.target.checked;
+      persistSelectedCourses();
+      renderClassFilterModalRows();
+    });
+  } else if (info.hasLabClasses && !hasNonLab) {
+    tnBar.classList.remove("hidden");
+    tnBar.innerHTML = `<span class="muted-text">Đây là học phần thực hành/thí nghiệm độc lập (luôn xếp các lớp TN/TH đang chọn).</span>`;
+  } else {
+    tnBar.classList.add("hidden");
+    tnBar.innerHTML = "";
+  }
+
+  // Tóm tắt theo từng nhóm thay vì cộng gộp phẳng
+  const summaryParts = orderedTypes.map((type) => {
+    const list = groupedMap.get(type);
+    const sel = list.filter((c) => !entry.excludedIds.has(c.classId)).length;
+    if (isLabType(type) && hasNonLab && !includeTN) {
+      return `${type}: đang tắt ghép`;
+    }
+    return `${type}: ${sel}/${list.length}`;
+  });
+  summaryEl.textContent = `Đang chọn — ${summaryParts.join(" · ")}`;
+
+  const htmlRows = [];
+  for (const type of orderedTypes) {
+    const list = groupedMap.get(type);
+    const selCount = list.filter((c) => !entry.excludedIds.has(c.classId)).length;
+    const isGroupDisabled = isLabType(type) && hasNonLab && !includeTN;
+
+    htmlRows.push(`
+      <tr class="class-group-row ${isGroupDisabled ? "group-disabled" : ""}">
+        <td colspan="7">
+          <div class="class-group-head">
+            <span>
+              <strong>${escapeHtml(getGroupLabel(type))}</strong>
+              — ${isGroupDisabled ? "Đang tắt ghép khi xếp lịch" : `${selCount} / ${list.length} lớp đang chọn`}
+            </span>
+            <span class="class-group-actions">
+              <button type="button" class="btn btn-outline btn-sm" data-group-action="select" data-group-type="${escapeHtml(type)}">Chọn nhóm</button>
+              <button type="button" class="btn btn-outline btn-sm" data-group-action="deselect" data-group-type="${escapeHtml(type)}">Bỏ nhóm</button>
+            </span>
+          </div>
+        </td>
+      </tr>
+    `);
+
+    for (const cls of list) {
       const isChecked = !entry.excludedIds.has(cls.classId);
       const schedStr = cls.sessions
-        .map((s) => `T${s.day} (${formatMinutes(s.start)}–${formatMinutes(s.end)}) ${s.room}`)
+        .map(
+          (s) =>
+            `T${s.day} (${formatMinutes(s.start)}–${formatMinutes(s.end)}) ${escapeHtml(s.room)}`
+        )
         .join(", ");
-      const weeksStr = cls.sessions.map((s) => s.weeksRaw).join("; ");
+      const weeksStr = cls.sessions.map((s) => escapeHtml(s.weeksRaw)).join("; ");
 
-      return `
-        <tr class="class-select-row ${isChecked ? "" : "row-excluded"}" data-row-cid="${cls.classId}">
+      htmlRows.push(`
+        <tr class="class-select-row ${isChecked && !isGroupDisabled ? "" : "row-excluded"}" data-row-cid="${escapeHtml(cls.classId)}">
           <td style="text-align: center;">
-            <input type="checkbox" data-check-cid="${cls.classId}" ${isChecked ? "checked" : ""} />
+            <input type="checkbox" data-check-cid="${escapeHtml(cls.classId)}" ${isChecked ? "checked" : ""} />
           </td>
-          <td><strong>${cls.classId}</strong></td>
-          <td>${cls.classType}</td>
+          <td><strong>${escapeHtml(cls.classId)}</strong></td>
+          <td>${escapeHtml(cls.classType)}</td>
           <td>${schedStr}</td>
           <td>${weeksStr}</td>
           <td>${cls.enrolled}/${cls.maxSeats || "?"}</td>
-          <td>${cls.note || "—"}</td>
+          <td>${escapeHtml(cls.note || "—")}</td>
         </tr>
-      `;
-    })
-    .join("");
+      `);
+    }
+  }
+
+  tbody.innerHTML = htmlRows.join("");
 }
 
 function openClassFilterModal(courseCode) {
